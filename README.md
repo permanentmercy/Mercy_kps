@@ -10,12 +10,12 @@
 
 **MercyKPS** 是一款面向 Windows 桌面的 Monochrome OLED 深色风格键盘按键统计、键雨特效与实时频谱可视化浮窗工具，基于 PyQt6 构建。
 
-- **透明置顶浮窗（Display Window）**：对 OBS 捕获友好、自动隐藏任务栏图标，支持自由拖拽定位与多显示器切换。
+- **透明置顶浮窗（Display Window）**：对 OBS 捕获友好、自动隐藏任务栏图标，支持自由拖拽定位、一键锁定鼠标穿透（Click-Through）与多显示器切换。
 - **可视化编辑器（Control Window）**：1:1 网格画布、浮动属性检查器与多配置方案管理，所有修改实时同步到浮窗并自动保存。
 
 ### 核心特性
 
-- **实时按键与统计组件**：支持普通按键监听、每秒点击（KPS）、总点击数（Total）、当前触发（Active）与独立按压计数。
+- **实时按键、鼠标与统计组件**：支持键盘按键与鼠标五键（左/右/中/侧键）监听，以及每秒点击（KPS）、总点击数（Total）、当前触发（Active）与独立按压计数。
 - **60 FPS 音频 / KPS 频谱可视化**：内置 CAVA / audioMotion 风格频谱引擎，支持 Windows WASAPI Loopback 系统音频与 KPS 脉冲两种数据源，提供经典柱状、丝滑曲线、分段霓虹样式以及峰值浮标、镜像对称与 Monstercat 平滑。
 - **键雨特效**：可配置上升速度、渐隐、粗细微调、垂直偏移、独立颜色与图层层级。
 - **高效画布编辑**：
@@ -32,9 +32,11 @@
 
 ### 下载与运行
 
-#### 方式一：直接下载便携版（推荐）
+#### 方式一：直接下载安装包或便携版（推荐）
 
-前往 [GitHub Releases](https://github.com/permanentmercy/Mercy_kps/releases) 下载最新的 `MercyKPS_<版本>_windows_x64_portable.zip`，解压后直接运行 `MercyKPS.exe`。
+前往 [GitHub Releases](https://github.com/permanentmercy/Mercy_kps/releases) 下载：
+- **Windows 安装版**：`MercyKPS_<版本>_windows_x64_setup.exe`（自动创建开始菜单快捷方式与卸载入口）
+- **Windows 便携版**：`MercyKPS_<版本>_windows_x64_portable.zip`（解压即用）
 
 #### 方式二：从源码运行
 
@@ -129,9 +131,11 @@ python -m unittest discover -s scripts/tests -v
 
 ### Installation & Running
 
-#### Option 1: Portable Release (Recommended)
+#### Option 1: Installer or Portable Release (Recommended)
 
-Download the latest `MercyKPS_<version>_windows_x64_portable.zip` from [GitHub Releases](https://github.com/permanentmercy/Mercy_kps/releases), extract it, and run `MercyKPS.exe`.
+Download from [GitHub Releases](https://github.com/permanentmercy/Mercy_kps/releases):
+- **Windows Installer**: `MercyKPS_<version>_windows_x64_setup.exe`
+- **Windows Portable**: `MercyKPS_<version>_windows_x64_portable.zip`
 
 #### Option 2: Run from Source
 

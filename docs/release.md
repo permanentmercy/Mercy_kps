@@ -40,8 +40,8 @@ python scripts/release.py prepare 2.2.0 --summary "完善 CI 行为测试、错�
 # 校验版本一致性并提取对应版本的 Release Notes
 python scripts/release.py notes v2.0.0 .local/release-notes.md
 
-# 本地使用 PyInstaller 构建 Windows 便携版 ZIP 与 SHA256SUMS.txt（需先 pip install pyinstaller）
-python scripts/release.py package v2.0.0 --out-dir release-packages --clean-out
+# 本地构建 Windows 便携版 ZIP、安装版 EXE（需本机安装 Inno Setup 6）与 SHA256SUMS.txt
+python scripts/release.py package v2.2.0 --out-dir release-packages --clean-out
 
 # 按 SHA256SUMS.txt 逐文件复核产物完整性
 python scripts/release.py verify release-packages
@@ -56,6 +56,6 @@ python scripts/release.py verify release-packages
 1. **Build Windows x64 Portable**（`contents: read`）：
    - 运行 `compileall`、`scripts/check_standards.py --with-ui` 与 `unittest` 发布脚本单测。
    - 校验标签与 `pyproject.toml`、`core/version.py` 版本一致并从 `CHANGELOG.md` 提取 Release Notes。
-   - 使用 PyInstaller 构建 `MercyKPS.exe`，将当前版本说明写入 `RELEASE_NOTES.md` 并一并打包进 `MercyKPS_<version>_windows_x64_portable.zip`，同时生成 `SHA256SUMS.txt`，上传至 Actions Artifact（保留 14 天）。
+   - 使用 PyInstaller 构建 `MercyKPS` 运行目录，将当前版本说明写入 `RELEASE_NOTES.md` 并分别打包为便携版 `MercyKPS_<version>_windows_x64_portable.zip` 与 Inno Setup 安装版 `MercyKPS_<version>_windows_x64_setup.exe`，统一生成 `SHA256SUMS.txt` 上传至 Actions Artifact（保留 14 天）。
 2. **Publish GitHub Release**（`contents: write`）：
-   - 下载产物并再次复核 `SHA256SUMS.txt`，自动创建或更新对应标签的 GitHub Release 并附带便携 ZIP 与校验文件。
+   - 下载产物并再次复核 `SHA256SUMS.txt`，自动创建或更新对应标签的 GitHub Release，附带便携 ZIP、Windows 安装版 EXE 与校验文件。

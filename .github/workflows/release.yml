@@ -50,8 +50,14 @@ jobs:
           python -m unittest discover -s tests -v
           python -m unittest discover -s scripts/tests -v
 
-      - name: Build Windows portable package and checksums
-        run: python scripts/release.py package $env:RELEASE_TAG --out-dir .local/release-out --clean-out
+      - name: Ensure Inno Setup is available
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows portable ZIP, installer EXE, and checksums
+        run: python scripts/release.py package $env:RELEASE_TAG --out-dir .local/release-out --clean-out --require-installer
 
       - name: Validate version and extract release notes
         run: python scripts/release.py notes $env:RELEASE_TAG .local/release-out/release-notes.md
@@ -99,4 +105,5 @@ jobs:
           draft: false
           files: |
             release-bundle/*.zip
+            release-bundle/*_setup.exe
             release-bundle/SHA256SUMS.txt

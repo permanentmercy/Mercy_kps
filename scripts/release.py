@@ -426,12 +426,64 @@ def cmd_package(args: argparse.Namespace) -> int:
     if missing:
         raise RuntimeError(f"Packaged ZIP is missing required assets: {', '.join(missing)}")
 
-    sums_path = write_sha256sums(out_dir, [zip_path])
+    artifacts: list[Path] = [zip_path]
+
+    if not args.skip_installer:
+        iscc = find_iscc()
+        if iscc is not None:
+            setup_path = build_windows_installer(ver, bundle_dir, out_dir, iscc)
+            artifacts.append(setup_path)
+        elif args.require_installer:
+            raise RuntimeError(
+                "Inno Setup compiler (iscc.exe) not found, but --require-installer was specified"
+            )
+        else:
+            print("Inno Setup (iscc.exe) not found; skipping Windows installer build.")
+
+    sums_path = write_sha256sums(out_dir, artifacts)
     verified = verify_sha256sums(out_dir)
     for fname, digest in verified:
         print(f"Packaged: {fname} (SHA-256: {digest})")
     print(f"Checksums written to: {sums_path}")
     return 0
+
+
+def find_iscc() -> Path | None:
+    """Locate Inno Setup command-line compiler (iscc.exe) on Windows."""
+    from_path = shutil.which("iscc") or shutil.which("ISCC")
+    if from_path:
+        return Path(from_path)
+    candidates = (
+        Path(os.environ.get("ProgramFiles(x86)", "")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+    )
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def build_windows_installer(version: str, bundle_dir: Path, out_dir: Path, iscc: Path) -> Path:
+    """Compile the Windows x64 Inno Setup installer from the PyInstaller --onedir bundle."""
+    iss_path = ROOT / "scripts" / "installer.iss"
+    if not iss_path.exists():
+        raise FileNotFoundError(f"Missing Inno Setup script: {iss_path}")
+    print("Building Windows x64 installer with Inno Setup...")
+    _run(
+        [
+            str(iscc),
+            f"/DMyAppVersion={version}",
+            f"/DMySourceDir={bundle_dir.resolve()}",
+            f"/DMyOutputDir={out_dir.resolve()}",
+            f"/DMyRepoRoot={ROOT.resolve()}",
+            str(iss_path),
+        ]
+    )
+    setup_path = out_dir / f"MercyKPS_{version}_windows_x64_setup.exe"
+    if not setup_path.exists():
+        raise FileNotFoundError(f"Expected installer not found: {setup_path}")
+    return setup_path
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -471,10 +523,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_notes.add_argument("output", nargs="?", help="Optional output markdown file path")
     p_notes.set_defaults(func=cmd_notes)
 
-    p_pkg = sub.add_parser("package", help="Build Windows portable ZIP and SHA256SUMS.txt")
+    p_pkg = sub.add_parser("package", help="Build Windows portable ZIP, installer EXE, and SHA256SUMS.txt")
     p_pkg.add_argument("tag", help="Version or tag (e.g. v2.0.0)")
     p_pkg.add_argument("--out-dir", default="release-packages", help="Output directory for release artifacts")
     p_pkg.add_argument("--clean-out", action="store_true", help="Clean output directory if non-empty")
+    p_pkg.add_argument("--require-installer", action="store_true", help="Fail if Inno Setup is unavailable")
+    p_pkg.add_argument("--skip-installer", action="store_true", help="Build portable ZIP only")
     p_pkg.set_defaults(func=cmd_package)
 
     p_ver = sub.add_parser("verify", help="Verify SHA256SUMS.txt inside an artifact directory")
