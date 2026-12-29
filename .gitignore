@@ -90,6 +90,9 @@ AGENTS.md
 release-packages/
 .local/
 logs/
+native/build/
+*.pdb
+*.obj
 crash.txt
 crash_log.txt
 config.json

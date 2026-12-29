@@ -1,0 +1,36 @@
+#pragma once
+
+#include "app_config.hpp"
+
+#include <windows.h>
+#include <shellapi.h>
+
+namespace mercy {
+
+enum TrayCmd : UINT {
+    kCmdOpenEditor = 1000,
+    kCmdToggleVisible = 1001,
+    kCmdToggleLock = 1002,
+    kCmdToggleRain = 1003,
+    kCmdToggleRainDir = 1004,
+    kCmdResetCounters = 1005,
+    kCmdReloadConfig = 1006,
+    kCmdOpenConfigDir = 1007,
+    kCmdExit = 1008,
+};
+
+class TrayMenu {
+public:
+    TrayMenu() = default;
+    ~TrayMenu();
+
+    bool create(HWND owner, HINSTANCE hInstance, UINT callback_msg);
+    void destroy();
+    void show_context_menu(HWND owner, bool overlay_visible, const AppConfig& cfg);
+
+private:
+    NOTIFYICONDATAW nid_{};
+    bool added_ = false;
+};
+
+}  // namespace mercy
