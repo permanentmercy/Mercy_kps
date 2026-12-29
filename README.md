@@ -1,251 +1,163 @@
-# KPS (Key Press Visualizer) / 键盘按键显示工具
+# MercyKPS
 
-[English](#english) | [简体中文](#简体中文)
-
----
-
-## English
-
-### Overview
-This is a keyboard key display tool (KPS) based on PyQt6, containing two main windows:
-1. **Display Window**: Displays keys pressed by the user in real-time.
-2. **Control Window**: Provides a configuration interface to control the display effects.
-
-### Installation
-```bash
-# Clone the repository
-git clone https://github.com/your-repo/kps.git
-
-# Install dependencies
-pip install -r requirements.txt
-```
-
-### Usage
-```bash
-# Start the application
-python main.py
-```
-Two windows will appear after starting:
-1. **Display Window**: Transparent background, showing the currently pressed keys.
-2. **Control Window**: Configures display parameters.
-
-#### Detailed Guide
-
-##### Adding Keys
-1. In the **Control Window**:
-   - Click the "+" button on the toolbar.
-   - Or via menu: Operations > Add Key.
-2. Enter the key identifier (e.g., "A", "Ctrl", etc.).
-3. Set the initial position and size.
-
-##### Multi-selection Operations
-1. In the **Key Edit Area**:
-   - Hold `Ctrl` and click multiple keys.
-   - Or hold the left mouse button and drag to select a rectangular area.
-2. Right-click and select "Batch Edit" to unify properties.
-
-##### Format Painter
-1. Select a key:
-   - Click the "Brush" icon on the toolbar.
-   - Or use the shortcut `Ctrl+B`.
-2. Click other keys to apply the same style.
-
-##### Configuration Switching
-1. **Create New Configuration**:
-   - Menu: File > New Config
-   - Or shortcut `Ctrl+N`
-2. **Switch Configuration**:
-   - Menu: File > Switch Config
-   - Or use the configuration dropdown menu at the top.
-3. **Import Configuration**:
-   - Menu: File > Import Config
-4. **Export Configuration**:
-   - Menu: File > Export Config
-
-##### Saving Configuration
-- **Auto Save**: Automatically saved after every modification.
-- **Manual Save**:
-  - Menu: File > Save Config
-  - Or shortcut `Ctrl+S`
-
-### Configuration File
-The configuration file is located at `setting.json` and contains the following items:
-```json
-{
-  "version": "1.0",
-  "language": "zh_CN",
-  "display_window": {
-    "x": 1367,
-    "y": 757,
-    "width": 600,
-    "height": 400,
-    "monitor": 0,
-    "background_color": [0, 0, 0, 0],
-    "grid_visible": true,
-    "grid_size": 3,
-    "grid_color": [255, 255, 255]
-  }
-}
-```
-
-### Project Structure
-```
-├── main.py                # Application entry point
-├── core/                  # Core modules
-│   ├── config_manager.py  # Configuration management
-│   ├── events.py          # Event handling
-│   ├── i18n.py            # Internationalization (i18n) support
-│   └── key_listener.py    # Key listener
-├── widgets/               # Custom widgets
-│   ├── color_button.py    # Color picker button
-│   ├── grid_canvas.py     # Grid canvas
-│   ├── key_widget.py      # Key display widget
-│   └── ...                # Other widgets
-├── windows/               # Window modules
-│   ├── control_window.py  # Control window
-│   └── display_window.py  # Display window
-└── assets/                # Resource files
-    └── styles/
-        └── dark_theme.qss # Dark theme stylesheet
-```
-
-### Dependencies
-```txt
-PyQt6>=6.4.0      # GUI framework
-pynput>=1.7.6      # Keyboard listener
-pywin32>=306       # Windows system API
-```
-
-### FAQ
-1. **Cannot start**: Check if dependencies are fully installed.
-2. **No key response**: Ensure the application is run with administrator privileges.
-3. **UI anomaly**: Check if `assets/styles/dark_theme.qss` exists.
-
-### Development Guide
-1. Modify configuration: Edit `core/config_manager.py`
-2. Add new language: Add translation in `core/i18n.py`
-3. Customize theme: Edit `assets/styles/dark_theme.qss`
+[简体中文](#简体中文) | [English](#english)
 
 ---
 
 ## 简体中文
 
 ### 项目概述
-这是一个基于 PyQt6 的键盘按键显示工具 (KPS)，包含两个主要窗口：
-1. **显示窗口**：实时展示用户按下的按键
-2. **控制窗口**：提供配置界面控制显示效果
 
-### 安装步骤
-```bash
-# 克隆仓库
-git clone https://github.com/your-repo/kps.git
+**MercyKPS** 是一款面向 Windows 桌面的 Monochrome OLED 深色风格键盘按键统计、键雨特效与实时频谱可视化浮窗工具，基于 PyQt6 构建。
 
-# 安装依赖
+- **透明置顶浮窗（Display Window）**：对 OBS 捕获友好、自动隐藏任务栏图标，支持自由拖拽定位与多显示器切换。
+- **可视化编辑器（Control Window）**：1:1 网格画布、浮动属性检查器与多配置方案管理，所有修改实时同步到浮窗并自动保存。
+
+### 核心特性
+
+- **实时按键与统计组件**：支持普通按键监听、每秒点击（KPS）、总点击数（Total）、当前触发（Active）与独立按压计数。
+- **60 FPS 音频 / KPS 频谱可视化**：内置 CAVA / audioMotion 风格频谱引擎，支持 Windows WASAPI Loopback 系统音频与 KPS 脉冲两种数据源，提供经典柱状、丝滑曲线、分段霓虹样式以及峰值浮标、镜像对称与 Monstercat 平滑。
+- **键雨特效**：可配置上升速度、渐隐、粗细微调、垂直偏移、独立颜色与图层层级。
+- **高效画布编辑**：
+  - 网格吸附（1:1 缩放基准）与按键间距微调
+  - 框选 / `Ctrl + 点击` 多选，浮动属性面板支持单键与多键批量编辑
+  - 右键菜单「格式刷」快速同步样式
+  - 快捷键：`Ctrl+Z / Ctrl+Y` 撤销重做、`Ctrl+C / Ctrl+X / Ctrl+V` 复制剪切粘贴、方向键微调、`Del` 删除、`Esc` 取消
+- **多配置方案管理**：顶部配置胶囊一键切换、新建、重命名与删除布局方案（保存在 `settings/*.json`）。
+- **桌面集成与自动更新**：
+  - 系统托盘常驻（点击关闭默认收起至托盘，托盘菜单控制显隐与完全退出）
+  - 支持开机自启、指定目标进程关联启动与启动时自动检查 GitHub Release 更新
+  - 多语言支持（语言包位于 `assets/locales/*.json`，支持运行期即时切换）
+  - 集中式轮转日志（`logs/mercy_kps.log`）与崩溃报告（`crash.txt`）
+
+### 下载与运行
+
+#### 方式一：直接下载便携版（推荐）
+
+前往 [GitHub Releases](https://github.com/permanentmercy/Mercy_kps/releases) 下载最新的 `MercyKPS_<版本>_windows_x64_portable.zip`，解压后直接运行 `MercyKPS.exe`。
+
+#### 方式二：从源码运行
+
+需要 **Windows 10/11** 与 **Python 3.10+**。
+
+```powershell
+git clone https://github.com/permanentmercy/Mercy_kps.git
+cd Mercy_kps
 pip install -r requirements.txt
-```
-
-### 使用说明
-```bash
-# 启动应用
 python main.py
 ```
-启动后会出现两个窗口：
-1. **显示窗口**：透明背景，显示当前按下的按键
-2. **控制窗口**：配置显示参数
 
-#### 详细操作指南
+### 目录结构
 
-##### 添加按键
-1. 在**控制窗口**中：
-   - 点击工具栏上的"+"按钮
-   - 或通过菜单：操作 > 添加按键
-2. 输入按键标识（如"A"、"Ctrl"等）
-3. 设置初始位置和大小
-
-##### 多选操作
-1. 在**按键编辑区域**：
-   - 按住 `Ctrl` 键点击多个按键
-   - 或按住鼠标左键拖拽选择矩形区域
-2. 选中后右键菜单选择"批量编辑"统一设置属性
-
-##### 格式刷使用
-1. 选中一个按键后：
-   - 点击工具栏上的"刷子"图标
-   - 或使用快捷键 `Ctrl+B`
-2. 点击其他按键应用相同样式
-
-##### 配置切换
-1. **创建新配置**：
-   - 菜单：文件 > 新建配置
-   - 或快捷键 `Ctrl+N`
-2. **切换配置**：
-   - 菜单：文件 > 切换配置
-   - 或使用顶部配置下拉菜单
-3. **导入配置**：
-   - 菜单：文件 > 导入配置
-4. **导出配置**：
-   - 菜单：文件 > 导出配置
-
-##### 保存配置
-- **自动保存**：每次修改后自动保存
-- **手动保存**：
-  - 菜单：文件 > 保存配置
-  - 或快捷键 `Ctrl+S`
-
-### 配置文件说明
-配置文件位于 `setting.json`，包含以下配置项：
-```json
-{
-  "version": "1.0",
-  "language": "zh_CN",
-  "display_window": {
-    "x": 1367,
-    "y": 757,
-    "width": 600,
-    "height": 400,
-    "monitor": 0,
-    "background_color": [0, 0, 0, 0],
-    "grid_visible": true,
-    "grid_size": 3,
-    "grid_color": [255, 255, 255]
-  }
-}
+```text
+Mercy_kps/
+├── main.py                      # 应用入口、托盘与生命周期管理
+├── core/                        # 核心业务层（严禁反向依赖 widgets/windows）
+│   ├── audio_capture.py         # WASAPI Loopback 音频采集
+│   ├── config_manager.py        # 全局配置与多方案持久化（setting.json / settings/*.json）
+│   ├── coordinate_utils.py      # 画布与浮窗坐标换算
+│   ├── events.py                # 全局事件总线
+│   ├── i18n.py                  # 多语言加载与切换
+│   ├── key_listener.py          # 全局键盘监听
+│   ├── logger.py                # 轮转日志、异常钩子与 Qt 消息转发
+│   ├── paths.py                 # 统一路径解析（兼容源码与 PyInstaller 打包）
+│   ├── process_monitor.py       # 关联应用进程监测
+│   ├── spectrum_engine.py       # 60 FPS FFT / KPS 频谱计算引擎
+│   ├── startup_helper.py        # Windows 开机自启注册表工具
+│   ├── theme.py                 # Monochrome OLED 设计令牌与字体/QSS 加载器
+│   ├── undo_manager.py          # 撤销 / 重做快照栈
+│   ├── updater.py               # GitHub Release 检查、下载与自更新
+│   ├── version.py               # 运行期版本单一真源
+│   └── window_utils.py          # 多屏边界校正、任务栏最小化与 Win11 DWM 圆角
+├── widgets/                     # 可复用控件、无边框弹窗与画布组件
+├── windows/                     # 顶层窗口（ControlWindow / DisplayWindow）
+├── assets/
+│   ├── styles/dark_theme.qss    # 全局统一样式表（令牌驱动）
+│   ├── images/*.svg             # 调色板对齐的矢量图标
+│   └── locales/*.json           # 语言包文件
+├── tests/                       # 核心逻辑与离屏 PyQt6 行为单元测试
+├── scripts/                     # 规范门禁（check_standards.py）与发布工具（release.py）
+└── docs/                        # 架构、代码规范与发布文档
 ```
 
-### 项目结构
-```
-├── main.py                # 应用入口
-├── core/                  # 核心模块
-│   ├── config_manager.py  # 配置管理
-│   ├── events.py          # 事件处理
-│   ├── i18n.py            # 国际化支持
-│   └── key_listener.py    # 按键监听
-├── widgets/               # 自定义控件
-│   ├── color_button.py    # 颜色选择按钮
-│   ├── grid_canvas.py     # 网格画布
-│   ├── key_widget.py      # 按键显示组件
-│   └── ...                # 其他控件
-├── windows/               # 窗口模块
-│   ├── control_window.py  # 控制窗口
-│   └── display_window.py  # 显示窗口
-└── assets/                # 资源文件
-    └── styles/
-        └── dark_theme.qss # 暗色主题样式
+### 开发、校验与文档
+
+提交前可运行全套本地校验门禁：
+
+```powershell
+python -m compileall -q main.py core widgets windows scripts tests
+ruff check main.py core widgets windows scripts tests
+python scripts/check_standards.py --with-ui --audit-errors
+python -m unittest discover -s tests -v
+python -m unittest discover -s scripts/tests -v
 ```
 
-### 依赖说明
-```txt
-PyQt6>=6.4.0      # GUI框架
-pynput>=1.7.6      # 键盘监听
-pywin32>=306       # Windows系统API
-```
+详细工程文档：
+- 架构约束与模块边界：[docs/architecture.md](docs/architecture.md)
+- 代码与样式复用规范：[docs/coding-standards.md](docs/coding-standards.md)
+- 规范化发布指南：[docs/release.md](docs/release.md)
 
 ### 常见问题
-1. **无法启动**：检查依赖是否安装完整
-2. **按键无响应**：确保应用有管理员权限
-3. **界面显示异常**：检查`assets/styles/dark_theme.qss`是否存在
 
-### 开发指南
-1. 修改配置：编辑`core/config_manager.py`
-2. 添加新语言：在`core/i18n.py`中添加翻译
-3. 自定义主题：编辑`assets/styles/dark_theme.qss`
+- **部分游戏或管理员窗口内无法监听按键**：请以管理员权限运行 MercyKPS。
+- **排查异常或日志**：查看程序目录下的 `logs/mercy_kps.log`（可通过环境变量 `MERCYKPS_LOG_LEVEL=DEBUG` 开启调试日志）或 `crash.txt`。
+
+---
+
+## English
+
+### Overview
+
+**MercyKPS** is a Monochrome OLED dark-themed key press visualizer, key rain overlay, and real-time audio/KPS spectrum widget for Windows, built with PyQt6.
+
+- **Display Window**: Transparent always-on-top overlay (OBS-friendly, hidden from the Windows taskbar) with drag positioning and multi-monitor support.
+- **Control Window**: Visual 1:1 grid editor with a floating property inspector and multi-profile management; changes sync live and auto-save.
+
+### Key Features
+
+- **Key & Counter Widgets**: Real-time key highlights, KPS, Total Clicks, Active Keys, and per-key press counters.
+- **60 FPS Audio / KPS Spectrum Visualizer**: CAVA / audioMotion-inspired spectrum engine supporting Windows WASAPI Loopback audio or KPS impulses, with Classic Bars, Smooth Wave, Segmented LED, Peak Hold caps, Mirror mode, and Monstercat smoothing.
+- **Key Rain Effect**: Customizable rise speed, fade-out, thickness, vertical offset, per-key color linking, and layer ordering.
+- **Visual Editor Workflow**:
+  - Grid snapping, canvas scale base, and key spacing adjustment
+  - Marquee drag or `Ctrl + Click` multi-selection with single & batch property editing
+  - Right-click Format Painter to copy visual styles across keys
+  - Shortcuts: `Ctrl+Z / Ctrl+Y` Undo/Redo, `Ctrl+C / Ctrl+X / Ctrl+V` Copy/Cut/Paste, Arrow keys nudge, `Del` delete, `Esc` cancel
+- **Profiles, System Integration & Updates**:
+  - Quick profile switching, creation, renaming, and deletion (`settings/*.json`)
+  - System tray residence, Start on Boot, Associated App Startup, built-in GitHub Release auto-updater, JSON locales (`assets/locales/*.json`), and rotating file logs (`logs/mercy_kps.log`).
+
+### Installation & Running
+
+#### Option 1: Portable Release (Recommended)
+
+Download the latest `MercyKPS_<version>_windows_x64_portable.zip` from [GitHub Releases](https://github.com/permanentmercy/Mercy_kps/releases), extract it, and run `MercyKPS.exe`.
+
+#### Option 2: Run from Source
+
+Requires **Windows 10/11** and **Python 3.10+**.
+
+```powershell
+git clone https://github.com/permanentmercy/Mercy_kps.git
+cd Mercy_kps
+pip install -r requirements.txt
+python main.py
+```
+
+### Verification & Documentation
+
+```powershell
+python -m compileall -q main.py core widgets windows scripts tests
+ruff check main.py core widgets windows scripts tests
+python scripts/check_standards.py --with-ui --audit-errors
+python -m unittest discover -s tests -v
+python -m unittest discover -s scripts/tests -v
+```
+
+- Architecture & boundaries: [docs/architecture.md](docs/architecture.md)
+- Coding & style standards: [docs/coding-standards.md](docs/coding-standards.md)
+- Release workflow: [docs/release.md](docs/release.md)
+
+### License
+
+MIT License — see [LICENSE](LICENSE).
