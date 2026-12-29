@@ -6,6 +6,8 @@
 
 ## [2.2.0] - 2026-12-30
 
+![MercyKPS v2.2.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.2.0/docs/release-banner.png)
+
 新增内置自动更新与外置多语言包，重构设置页卡片排版，全面优化空闲重绘与音频环形缓冲性能。
 
 ### 新增

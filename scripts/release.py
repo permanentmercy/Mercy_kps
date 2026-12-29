@@ -29,6 +29,15 @@ CHANGELOG_PATH = ROOT / "CHANGELOG.md"
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
 PYPROJECT_VERSION_RE = re.compile(r'(?m)^version\s*=\s*"([^"]+)"\s*$')
 VERSION_PY_RE = re.compile(r'(?m)^__version__\s*=\s*"([^"]+)"\s*$')
+RELEASE_BANNER_URL_TEMPLATE = (
+    "https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v{version}/docs/release-banner.png"
+)
+
+
+def release_banner_markdown(version: str) -> str:
+    ver = normalize_version(version)
+    url = RELEASE_BANNER_URL_TEMPLATE.format(version=ver)
+    return f"![MercyKPS v{ver}]({url})"
 
 
 def normalize_version(raw: str) -> str:
@@ -102,8 +111,9 @@ def promote_unreleased_changelog(
     *,
     summary: str = "",
     override_notes: str = "",
+    include_banner: bool = True,
 ) -> str:
-    """Move `## [Unreleased]` (or override_notes) into `## [<version>] - <release_date>` with optional summary."""
+    """Move `## [Unreleased]` (or override_notes) into `## [<version>] - <release_date>` with banner & summary."""
     if re.search(rf"(?m)^## \[{re.escape(version)}\]", changelog_text):
         raise ValueError(f"CHANGELOG.md already contains version {version}")
 
@@ -124,6 +134,11 @@ def promote_unreleased_changelog(
         raise ValueError(
             "CHANGELOG.md '## [Unreleased]' section is empty; write release notes or pass --summary / --notes-file"
         )
+
+    if include_banner:
+        banner_md = release_banner_markdown(version)
+        if banner_md not in combined_body:
+            combined_body = f"{banner_md}\n\n{combined_body}"
 
     start = match.end()
     next_header = re.search(r"(?m)^## \[", changelog_text[start:])

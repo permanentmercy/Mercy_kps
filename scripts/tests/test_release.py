@@ -49,11 +49,12 @@ class ReleaseScriptTests(unittest.TestCase):
             override_notes="### 修复\n\n- 修复路径解析问题。",
         )
         notes = release.extract_changelog_section(promoted, "2.0.1")
-        self.assertTrue(notes.startswith("稳定性与日志增强版本。"))
+        expected_banner = release.release_banner_markdown("2.0.1")
+        self.assertTrue(notes.startswith(f"{expected_banner}\n\n稳定性与日志增强版本。"))
         self.assertIn("修复路径解析问题", notes)
 
         md = release.format_release_notes_markdown("2.0.1", notes)
-        self.assertTrue(md.startswith("# MercyKPS v2.0.1\n\n稳定性与日志增强版本。"))
+        self.assertTrue(md.startswith(f"# MercyKPS v2.0.1\n\n{expected_banner}\n\n稳定性与日志增强版本。"))
 
     def test_promote_rejects_empty_unreleased(self):
         empty = "# Changelog\n\n## [Unreleased]\n\n## [2.0.0] - 2026-12-29\n\n- Init\n"
