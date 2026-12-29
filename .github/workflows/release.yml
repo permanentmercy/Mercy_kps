@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to build and release (e.g. v2.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_windows:
+    name: Build Windows x64 Portable
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install runtime and packaging dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Run coding standards and release script tests
+        run: |
+          python -m compileall -q main.py core widgets windows scripts
+          python scripts/check_standards.py --with-ui
+          python -m unittest discover -s scripts/tests
+
+      - name: Validate version and extract release notes
+        run: python scripts/release.py notes $env:RELEASE_TAG .local/release-notes.md
+
+      - name: Build Windows portable package and checksums
+        run: python scripts/release.py package $env:RELEASE_TAG --out-dir .local/release-out --clean-out
+
+      - name: Verify package checksums
+        run: python scripts/release.py verify .local/release-out
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mercy-kps-windows-x64
+          path: |
+            .local/release-notes.md
+            .local/release-out/*
+          retention-days: 14
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: build_windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: mercy-kps-windows-x64
+          path: release-bundle
+
+      - name: Re-verify SHA-256 checksums
+        run: python3 scripts/release.py verify release-bundle
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: MercyKPS ${{ env.RELEASE_TAG }}
+          body_path: release-bundle/release-notes.md
+          draft: false
+          files: |
+            release-bundle/*.zip
+            release-bundle/SHA256SUMS.txt
