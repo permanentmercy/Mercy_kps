@@ -19,6 +19,7 @@ class RainBar:
     color: tuple
     corner_radius: int = 8
     border_width: int = 2
+    direction: str = "up"
     growing: bool = True
     opacity: float = 1.0
 
@@ -100,16 +101,23 @@ class RainOverlay(QWidget):
             rain_offset_y = key_cfg.get("rain_offset_y", 0)
             rain_thickness = key_cfg.get("rain_thickness", 0)
 
+            direction = self._rain_cfg.get("direction", "up")
+            anchor_y = (
+                mapped_y + rain_offset_y
+                if direction == "down"
+                else mapped_y + kw_h + rain_offset_y
+            )
             bar = RainBar(
                 key_id=kid,
                 key_code=key_cfg.get("key_code", "").lower(),
                 cx=mapped_x + kw_w // 2,
                 width=max(1, kw_w + rain_thickness),
-                bottom_y=mapped_y + kw_h + rain_offset_y,
+                bottom_y=anchor_y,
                 height=0.0,
                 color=tuple(color),
                 corner_radius=key_cfg.get("corner_radius", 10),
                 border_width=key_cfg.get("border_width", 2),
+                direction=direction,
             )
             self._bars.append(bar)
             if not self._timer.isActive():
@@ -131,8 +139,12 @@ class RainOverlay(QWidget):
             pad = max(2, int(bar.border_width) + 2)
             x1 = int(bar.cx - bar.width / 2) - pad
             x2 = int(bar.cx + bar.width / 2) + pad
-            y1 = int(bar.bottom_y - bar.border_width - bar.height) - pad
-            y2 = int(bar.bottom_y) + pad
+            if bar.direction == "down":
+                y1 = int(bar.bottom_y) - pad
+                y2 = int(bar.bottom_y + bar.border_width + bar.height) + pad
+            else:
+                y1 = int(bar.bottom_y - bar.border_width - bar.height) - pad
+                y2 = int(bar.bottom_y) + pad
             min_x = x1 if min_x is None else min(min_x, x1)
             min_y = y1 if min_y is None else min(min_y, y1)
             max_x = x2 if max_x is None else max(max_x, x2)
@@ -161,12 +173,17 @@ class RainOverlay(QWidget):
                 bar.height = min(max_bar_height, bar.height + grow_speed)
                 alive.append(bar)
             else:
-                bar.bottom_y -= speed
+                if bar.direction == "down":
+                    bar.bottom_y += speed
+                    offscreen = bar.bottom_y > self.height()
+                else:
+                    bar.bottom_y -= speed
+                    offscreen = bar.bottom_y < 0
                 if fade_enabled:
                     bar.opacity = max(0.0, bar.opacity - fade_speed)
                 else:
                     bar.opacity = 1.0
-                if not ((fade_enabled and bar.opacity <= 0.0) or bar.bottom_y < 0):
+                if not ((fade_enabled and bar.opacity <= 0.0) or offscreen):
                     alive.append(bar)
         self._bars = alive
         curr_rect = self._bars_bounding_rect()
@@ -197,8 +214,11 @@ class RainOverlay(QWidget):
             draw_w = max(1, bar.width - 2 * border_w)
             draw_x = int(bar.cx - bar.width / 2 + border_w)
 
-            draw_bottom_y = bar.bottom_y - border_w
-            draw_top_y = draw_bottom_y - bar.height
+            if bar.direction == "down":
+                draw_top_y = bar.bottom_y + border_w
+            else:
+                draw_bottom_y = bar.bottom_y - border_w
+                draw_top_y = draw_bottom_y - bar.height
             draw_h = max(0, int(bar.height))
 
             if draw_h > 0:

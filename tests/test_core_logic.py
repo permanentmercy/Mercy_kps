@@ -137,6 +137,18 @@ class ThemeAndI18nTests(unittest.TestCase):
         en_keys = set(catalogs["en_US"].keys())
         self.assertEqual(zh_keys, en_keys)
 
+    def test_pressed_bg_color_explicit_and_black_white_contrast(self):
+        from widgets.key_renderers import resolve_pressed_bg_color
+
+        self.assertEqual(
+            resolve_pressed_bg_color({"bg_color": [0, 0, 0, 200], "pressed_bg_color": [80, 120, 255, 220]}),
+            [80, 120, 255, 220],
+        )
+        black_pressed = resolve_pressed_bg_color({"bg_color": [0, 0, 0, 200]})
+        self.assertGreater(black_pressed[0], 0)
+        white_pressed = resolve_pressed_bg_color({"bg_color": [255, 255, 255, 255]})
+        self.assertLess(white_pressed[0], 255)
+
 
 if __name__ == "__main__":
     unittest.main()

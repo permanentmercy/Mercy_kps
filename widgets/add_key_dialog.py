@@ -71,6 +71,20 @@ class AddKeyDialog(FramelessDialog):
         self.btn_visualizer.clicked.connect(lambda: self._select_special("kps_visualizer"))
         grid.addWidget(self.btn_visualizer, 1, 1)
 
+        self.btn_max_kps = QPushButton()
+        set_style_props(self.btn_max_kps, variant="tile")
+        self.btn_max_kps.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_max_kps.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_max_kps.clicked.connect(lambda: self._select_special("max_kps"))
+        grid.addWidget(self.btn_max_kps, 2, 0)
+
+        self.btn_bpm = QPushButton()
+        set_style_props(self.btn_bpm, variant="tile")
+        self.btn_bpm.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_bpm.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_bpm.clicked.connect(lambda: self._select_special("bpm"))
+        grid.addWidget(self.btn_bpm, 2, 1)
+
         layout.addLayout(grid)
 
         line_mouse = QFrame()
@@ -117,6 +131,8 @@ class AddKeyDialog(FramelessDialog):
         self.btn_total.setText(Trans.t("add_key_total", "总点击数"))
         self.btn_active.setText(Trans.t("add_key_active", "当前触发"))
         self.btn_visualizer.setText(Trans.t("add_key_visualizer", "频谱可视化"))
+        self.btn_max_kps.setText(Trans.t("add_key_max_kps", "峰值 KPS"))
+        self.btn_bpm.setText(Trans.t("add_key_bpm", "实时 BPM"))
         self.lbl_mouse_prompt.setText(Trans.t("add_key_mouse_prompt", "或选择添加鼠标按键"))
         fallbacks = {
             "mouse_left": "左键",

@@ -1,9 +1,10 @@
 import os
 import json
+import shutil
 from pathlib import Path
 from PyQt6.QtWidgets import (
     QDialog, QLabel, QListWidget, QListWidgetItem,
-    QPushButton, QHBoxLayout, QWidget, QAbstractItemView, QMenu
+    QPushButton, QHBoxLayout, QWidget, QAbstractItemView, QMenu, QFileDialog
 )
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QFont, QGuiApplication
@@ -98,6 +99,19 @@ class ProfileSelectionDialog(FramelessDialog):
 
         # Footer
         btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(8)
+        btn_import = QPushButton(Trans.t("import_profile", "导入配置"))
+        set_style_props(btn_import, size="sm")
+        btn_import.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_import.clicked.connect(self._import_profile)
+        btn_layout.addWidget(btn_import)
+
+        btn_export = QPushButton(Trans.t("export_profile", "导出配置"))
+        set_style_props(btn_export, size="sm")
+        btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_export.clicked.connect(self._export_selected_profile)
+        btn_layout.addWidget(btn_export)
+
         btn_layout.addStretch()
         btn_close = QPushButton(Trans.t("close", "关闭"))
         set_style_props(btn_close, variant="primary")
@@ -374,6 +388,9 @@ class ProfileSelectionDialog(FramelessDialog):
             action_rename = menu.addAction(Trans.t("rename_profile_menu", "重命名"))
             action_rename.triggered.connect(lambda: self._begin_rename(item))
 
+            action_export = menu.addAction(Trans.t("export_profile", "导出配置"))
+            action_export.triggered.connect(lambda: self._export_profile(data))
+
             menu.addSeparator()
             action_delete = menu.addAction(Trans.t("delete_profile_menu", "删除此配置"))
             action_delete.triggered.connect(self._handle_delete)
@@ -381,7 +398,75 @@ class ProfileSelectionDialog(FramelessDialog):
             action_create = menu.addAction(Trans.t("create_profile_menu", "创建新默认模板"))
             action_create.triggered.connect(self._create_new_profile)
 
+            action_import = menu.addAction(Trans.t("import_profile", "导入配置"))
+            action_import.triggered.connect(self._import_profile)
+
         menu.exec(self.list_widget.mapToGlobal(pos))
+
+    def _import_profile(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            Trans.t("import_profile", "导入配置"),
+            "",
+            "JSON Files (*.json);;All Files (*)",
+        )
+        if not file_path:
+            return
+        try:
+            raw = json.loads(Path(file_path).read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or not isinstance(raw.get("keys"), list):
+                raise ValueError("Missing 'keys' list")
+        except Exception as exc:
+            logger.warning("Failed to import profile '%s': %s", Path(file_path).name, exc)
+            Toast(self, Trans.t("import_profile_failed", "配置文件格式无效"), 2200)
+            return
+
+        stem = Path(file_path).stem or "imported"
+        dest = ConfigManager.SETTINGS_DIR / f"{stem}.json"
+        counter = 1
+        while dest.exists():
+            dest = ConfigManager.SETTINGS_DIR / f"{stem}_{counter}.json"
+            counter += 1
+        try:
+            ConfigManager.SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+            dest.write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError as exc:
+            logger.error("Failed to write imported profile '%s': %s", dest.name, exc)
+            Toast(self, Trans.t("import_profile_failed", "配置文件格式无效"), 2200)
+            return
+
+        self._refresh_list()
+        Toast(self, Trans.t("import_profile_success", "已导入配置"), 1800)
+
+    def _export_selected_profile(self):
+        selected = self.list_widget.selectedItems()
+        if selected:
+            data = selected[0].data(Qt.ItemDataRole.UserRole)
+            if data and data != "CREATE_NEW":
+                self._export_profile(data)
+                return
+        cfg = ConfigManager.load()
+        self._export_profile(cfg.get("last_profile", "settings/default.json"))
+
+    def _export_profile(self, rel_path_str: str):
+        src = ConfigManager.resolve_profile_path(rel_path_str)
+        if not src.exists():
+            Toast(self, Trans.t("export_profile_failed", "导出配置失败"), 2000)
+            return
+        dest_path, _ = QFileDialog.getSaveFileName(
+            self,
+            Trans.t("export_profile", "导出配置"),
+            src.name,
+            "JSON Files (*.json);;All Files (*)",
+        )
+        if not dest_path:
+            return
+        try:
+            shutil.copyfile(src, dest_path)
+            Toast(self, Trans.t("export_profile_success", "已导出配置"), 1800)
+        except OSError as exc:
+            logger.error("Failed to export profile '%s': %s", src.name, exc)
+            Toast(self, Trans.t("export_profile_failed", "导出配置失败"), 2200)
 
     def _begin_rename(self, item):
         raw_stem = item.data(Qt.ItemDataRole.UserRole + 1)

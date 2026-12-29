@@ -62,8 +62,9 @@ def setup_logging(
         root_logger.removeHandler(handler)
         try:
             handler.close()
-        except Exception:
-            pass
+        except OSError as exc:
+            if sys.stderr is not None:
+                sys.stderr.write(f"mercy_kps.logger: failed to close handler: {exc}\n")
 
     target_dir = Path(log_dir) if log_dir is not None else get_data_path("logs")
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -104,8 +105,9 @@ def shutdown_logging() -> None:
         try:
             handler.flush()
             handler.close()
-        except Exception:
-            pass
+        except OSError as exc:
+            if sys.stderr is not None:
+                sys.stderr.write(f"mercy_kps.logger: failed to shutdown handler: {exc}\n")
         root_logger.removeHandler(handler)
     _initialized = False
     _log_file_path = None
@@ -118,8 +120,9 @@ def write_crash_report(exc_type, exc_value, exc_tb) -> None:
     try:
         with open(get_data_path("crash.txt"), "w", encoding="utf-8") as f:
             traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
-    except Exception:
-        pass
+    except OSError as exc:
+        if sys.stderr is not None:
+            sys.stderr.write(f"mercy_kps.logger: failed to write crash.txt: {exc}\n")
 
 
 def install_exception_hooks() -> None:

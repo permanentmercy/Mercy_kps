@@ -198,6 +198,7 @@ class ConfigManager:
             },
             "rain": {
                 "enabled": True,
+                "direction": "up",
                 "speed_up": 6,
                 "grow_speed": 6,
                 "fade_speed": 0.018,

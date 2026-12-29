@@ -30,6 +30,18 @@ def _ensure_rgba(color: list[int] | tuple[int, ...], default: tuple[int, int, in
     return rgba
 
 
+def resolve_pressed_bg_color(cfg: dict[str, Any]) -> list[int]:
+    """Return explicit pressed_bg_color if configured, else a high-contrast fallback."""
+    explicit = cfg.get("pressed_bg_color")
+    if isinstance(explicit, (list, tuple)) and len(explicit) >= 3:
+        return _ensure_rgba(explicit, (255, 255, 255, 160))
+    bg_c = _ensure_rgba(cfg.get("bg_color", [30, 30, 60, 180]), (30, 30, 60, 180))
+    luminance = (bg_c[0] + bg_c[1] + bg_c[2]) / 3.0
+    if luminance > 210:
+        return [max(0, c - 45) for c in bg_c[:3]] + [min(255, max(bg_c[3], 180))]
+    return [min(255, int(c * 1.25) + 45) for c in bg_c[:3]] + [min(255, max(bg_c[3], 180))]
+
+
 def paint_key_frame(
     p: QPainter,
     cfg: dict[str, Any],
@@ -44,7 +56,7 @@ def paint_key_frame(
     """Draw the rounded key background/border and return effective (border_w, radius)."""
     bg_c = _ensure_rgba(cfg.get("bg_color", [30, 30, 60, 180]), (30, 30, 60, 180))
     if is_pressed and not is_preview:
-        bg_c = [min(255, int(c * 1.25)) for c in bg_c[:3]] + [bg_c[3]]
+        bg_c = resolve_pressed_bg_color(cfg)
     p.setBrush(QBrush(QColor(*bg_c)))
 
     border_c = _ensure_rgba(cfg.get("border_color", [255, 255, 255, 255]), (255, 255, 255, 255))

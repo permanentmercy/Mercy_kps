@@ -98,6 +98,7 @@ class ControlWindow(QWidget):
         self.sidebar = SidebarPanel(self._config, self.listener.is_running, self)
         self.sidebar.listener_toggled.connect(self._toggle_listener)
         self.sidebar.rain_toggled.connect(self._toggle_rain)
+        self.sidebar.rain_direction_changed.connect(self._change_rain_direction)
         self.sidebar.rain_speed_changed.connect(self._on_rain_speed_changed)
         self.sidebar.rain_fade_toggled.connect(self._toggle_rain_fade)
         self.sidebar.grid_toggled.connect(self._toggle_grid)
@@ -331,6 +332,11 @@ class ControlWindow(QWidget):
         ConfigManager.save(save_profile=False)
         events.config_changed.emit(self._config)
 
+    def _change_rain_direction(self, direction: str):
+        self._config.setdefault("rain", {})["direction"] = "down" if direction == "down" else "up"
+        ConfigManager.save(save_profile=False)
+        events.config_changed.emit(self._config)
+
     def _on_rain_speed_changed(self, val: int, save: bool):
         rain_cfg = self._config.setdefault("rain", {})
         rain_cfg["speed_up"] = val
@@ -444,6 +450,12 @@ class ControlWindow(QWidget):
             new_key["key_code"] = ""
         elif key_type == "active_keys_count":
             new_key["display_name"] = "ACTIVE"
+            new_key["key_code"] = ""
+        elif key_type == "max_kps":
+            new_key["display_name"] = "MAX"
+            new_key["key_code"] = ""
+        elif key_type == "bpm":
+            new_key["display_name"] = "BPM"
             new_key["key_code"] = ""
         elif key_type == "kps_visualizer":
             new_key["display_name"] = "VIZ"

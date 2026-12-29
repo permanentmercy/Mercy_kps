@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QGroupBox, QPushButton, QCheckBox, QScrollArea
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QPushButton, QCheckBox, QComboBox, QScrollArea
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 from widgets.ui_kit import create_slider_row
@@ -10,6 +10,7 @@ from core.theme import set_style_props
 class SidebarPanel(QScrollArea):
     listener_toggled = pyqtSignal(bool)
     rain_toggled = pyqtSignal(bool)
+    rain_direction_changed = pyqtSignal(str)
     rain_speed_changed = pyqtSignal(int, bool)  # (value, save_to_disk)
     rain_fade_toggled = pyqtSignal(bool)
     grid_toggled = pyqtSignal(bool)
@@ -66,6 +67,23 @@ class SidebarPanel(QScrollArea):
         self.chk_rain_fade.setChecked(rain_cfg.get("fade_enabled", True))
         self.chk_rain_fade.toggled.connect(self.rain_fade_toggled.emit)
         vbox_rain.addWidget(self.chk_rain_fade)
+
+        row_rain_dir = QHBoxLayout()
+        row_rain_dir.setContentsMargins(0, 2, 0, 0)
+        row_rain_dir.setSpacing(8)
+        self.lbl_rain_dir = QLabel()
+        set_style_props(self.lbl_rain_dir, role="muted")
+        row_rain_dir.addWidget(self.lbl_rain_dir)
+        self.combo_rain_dir = QComboBox()
+        self.combo_rain_dir.addItem("", "up")
+        self.combo_rain_dir.addItem("", "down")
+        cur_dir = rain_cfg.get("direction", "up")
+        self.combo_rain_dir.setCurrentIndex(1 if cur_dir == "down" else 0)
+        self.combo_rain_dir.currentIndexChanged.connect(
+            lambda idx: self.rain_direction_changed.emit(self.combo_rain_dir.itemData(idx) or "up")
+        )
+        row_rain_dir.addWidget(self.combo_rain_dir, 1)
+        vbox_rain.addLayout(row_rain_dir)
         layout.addWidget(self.group_rain)
 
         # ── Display & Canvas ───────────────────────────────────
@@ -143,8 +161,8 @@ class SidebarPanel(QScrollArea):
 
         for w in (
             self.chk_listen, self.chk_rain, self.slider_rain_speed, self.chk_rain_fade,
-            self.chk_grid, self.chk_click_through, self.slider_grid, self.slider_editor_key_size,
-            self.slider_key_spacing,
+            self.combo_rain_dir, self.chk_grid, self.chk_click_through, self.slider_grid,
+            self.slider_editor_key_size, self.slider_key_spacing,
         ):
             w.blockSignals(True)
 
@@ -154,6 +172,7 @@ class SidebarPanel(QScrollArea):
         self.slider_rain_speed.setValue(rs)
         self.lbl_rain_speed_val.setText(str(rs))
         self.chk_rain_fade.setChecked(rain.get("fade_enabled", True))
+        self.combo_rain_dir.setCurrentIndex(1 if rain.get("direction", "up") == "down" else 0)
 
         self.chk_grid.setChecked(dw.get("grid_visible", True))
         self.chk_click_through.setChecked(dw.get("click_through", False))
@@ -171,8 +190,8 @@ class SidebarPanel(QScrollArea):
 
         for w in (
             self.chk_listen, self.chk_rain, self.slider_rain_speed, self.chk_rain_fade,
-            self.chk_grid, self.chk_click_through, self.slider_grid, self.slider_editor_key_size,
-            self.slider_key_spacing,
+            self.combo_rain_dir, self.chk_grid, self.chk_click_through, self.slider_grid,
+            self.slider_editor_key_size, self.slider_key_spacing,
         ):
             w.blockSignals(False)
 
@@ -184,6 +203,9 @@ class SidebarPanel(QScrollArea):
         self.chk_rain.setText(Trans.t("enable_rain", "启用键雨"))
         self.lbl_rain_speed.setText(Trans.t("rain_speed", "键雨速度"))
         self.chk_rain_fade.setText(Trans.t("rain_fade", "上升时渐隐"))
+        self.lbl_rain_dir.setText(Trans.t("rain_direction", "键雨方向"))
+        self.combo_rain_dir.setItemText(0, Trans.t("rain_dir_up", "向上"))
+        self.combo_rain_dir.setItemText(1, Trans.t("rain_dir_down", "向下"))
 
         self.group_display.setTitle("")
         self.chk_grid.setText(Trans.t("show_grid", "在编辑器显示网格"))

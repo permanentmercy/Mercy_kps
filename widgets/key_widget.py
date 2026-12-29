@@ -43,6 +43,7 @@ class KeyWidget(QWidget):
         self._kps_timer = None
         self._viz_timer = None
         self._click_timestamps: list[float] = []
+        self._peak_kps = 0
         self._viz_bars: list[float] = []
         self._viz_peaks: list[float] = []
         self._spectrum_engine: SpectrumEngine | None = None
@@ -64,7 +65,7 @@ class KeyWidget(QWidget):
                 events.key_pressed.connect(self._on_special_key_press_update)
                 events.key_released.connect(self._on_special_key_release_update)
 
-                if key_type == "kps":
+                if key_type in ("kps", "max_kps", "bpm"):
                     self._kps_timer = QTimer(self)
                     self._kps_timer.timeout.connect(self._on_kps_timeout)
                     self._kps_timer.start(100)
@@ -123,7 +124,7 @@ class KeyWidget(QWidget):
 
     def _on_special_key_press_update(self, _key_code):
         key_type = self.cfg.get("key_type", "normal")
-        if key_type in ("kps", "kps_visualizer"):
+        if key_type in ("kps", "max_kps", "bpm", "kps_visualizer"):
             self._click_timestamps.append(time.time())
         if key_type != "kps_visualizer":
             self._check_value_update()
@@ -200,6 +201,17 @@ class KeyWidget(QWidget):
             now = time.time()
             self._click_timestamps = [t for t in self._click_timestamps if now - t <= 1.0]
             val = len(self._click_timestamps)
+        elif key_type == "max_kps":
+            now = time.time()
+            self._click_timestamps = [t for t in self._click_timestamps if now - t <= 1.0]
+            cur = len(self._click_timestamps)
+            if cur > self._peak_kps:
+                self._peak_kps = cur
+            val = self._peak_kps
+        elif key_type == "bpm":
+            now = time.time()
+            self._click_timestamps = [t for t in self._click_timestamps if now - t <= 1.0]
+            val = int(round(len(self._click_timestamps) * 15))
         elif key_type == "total_clicks":
             val = sum(
                 k.get("counter", 0)
@@ -317,6 +329,23 @@ class KeyWidget(QWidget):
             return (
                 self.cfg.get("nickname") or self.cfg.get("display_name", "KPS"),
                 str(len(self._click_timestamps)),
+            )
+        if key_type == "max_kps":
+            now = time.time()
+            self._click_timestamps = [t for t in self._click_timestamps if now - t <= 1.0]
+            cur = len(self._click_timestamps)
+            if cur > self._peak_kps:
+                self._peak_kps = cur
+            return (
+                self.cfg.get("nickname") or self.cfg.get("display_name", "MAX"),
+                str(self._peak_kps),
+            )
+        if key_type == "bpm":
+            now = time.time()
+            self._click_timestamps = [t for t in self._click_timestamps if now - t <= 1.0]
+            return (
+                self.cfg.get("nickname") or self.cfg.get("display_name", "BPM"),
+                str(int(round(len(self._click_timestamps) * 15))),
             )
         if key_type == "total_clicks":
             total = sum(

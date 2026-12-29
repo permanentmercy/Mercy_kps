@@ -18,6 +18,7 @@ from core.events import events
 from core.i18n import Trans
 from core.theme import set_style_props
 from widgets.color_button import ColorButton
+from widgets.key_renderers import resolve_pressed_bg_color
 from widgets.ui_kit import create_slider_row
 
 
@@ -119,6 +120,9 @@ def build_colors_group(panel) -> QGroupBox:
     panel.row_bg_color, panel.lbl_bg_color, panel.btn_bg_color = make_color_row(
         lambda c: panel._apply_field("bg_color", c, save=True, push_undo=True)
     )
+    panel.row_pressed_bg_color, panel.lbl_pressed_bg_color, panel.btn_pressed_bg_color = make_color_row(
+        lambda c: panel._apply_field("pressed_bg_color", c, save=True, push_undo=True)
+    )
     panel.row_rain_color, panel.lbl_rain_color, panel.btn_rain_color = make_color_row(
         lambda c: panel._apply_field("rain_color", c, save=True, push_undo=True)
     )
@@ -128,7 +132,13 @@ def build_colors_group(panel) -> QGroupBox:
     panel.row_text_color, panel.lbl_text_color, panel.btn_text_color = make_color_row(
         lambda c: panel._apply_field("text_color", c, save=True, push_undo=True)
     )
-    for row in (panel.row_bg_color, panel.row_rain_color, panel.row_border_color, panel.row_text_color):
+    for row in (
+        panel.row_bg_color,
+        panel.row_pressed_bg_color,
+        panel.row_rain_color,
+        panel.row_border_color,
+        panel.row_text_color,
+    ):
         vb_colors.addWidget(row)
     return panel.group_colors
 
@@ -328,6 +338,7 @@ def populate_panel_controls(panel, key_cfg: dict, has_viz: bool) -> None:
     _set_blocked(panel.edit_nickname, panel.edit_nickname.setText, key_cfg.get("nickname", ""))
 
     panel.btn_bg_color.set_color(key_cfg.get("bg_color", [30, 30, 60, 180]))
+    panel.btn_pressed_bg_color.set_color(resolve_pressed_bg_color(key_cfg))
     panel.btn_rain_color.set_color(key_cfg.get("rain_color", [255, 255, 255, 160]))
     panel.btn_border_color.set_color(key_cfg.get("border_color", [255, 255, 255, 255]))
     panel.btn_text_color.set_color(key_cfg.get("text_color", [255, 255, 255, 255]))
@@ -413,6 +424,7 @@ def retranslate_panel_sections(panel) -> None:
     panel.btn_bind.setText(Trans.t("listening") if panel._binding_key else Trans.t("bind", "绑定"))
 
     panel.lbl_bg_color.setText(Trans.t("bg_color_short", "背景"))
+    panel.lbl_pressed_bg_color.setText(Trans.t("pressed_bg_color_short", "按下"))
     panel.lbl_rain_color.setText(Trans.t("rain_color_short", "键雨"))
     panel.lbl_border_color.setText(Trans.t("border_color_short", "边框"))
     panel.lbl_text_color.setText(Trans.t("text_color_short", "文字"))
