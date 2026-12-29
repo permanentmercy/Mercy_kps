@@ -2,42 +2,30 @@ import os
 import json
 from pathlib import Path
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QDialog, QLabel, QListWidget, QListWidgetItem,
     QPushButton, QHBoxLayout, QWidget, QAbstractItemView, QMenu
 )
 from PyQt6.QtCore import Qt, QEvent
-from PyQt6.QtGui import QColor, QFont, QGuiApplication
+from PyQt6.QtGui import QFont, QGuiApplication
 from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
 from core.theme import Theme, set_style_props
-from core.window_utils import clamp_to_screens, enable_win32_dwm_rounded_corners
+from core.window_utils import clamp_to_screens, hit_resize_edges, cursor_for_resize_edges
+from widgets.frameless_dialog import FramelessDialog
 from widgets.toast import Toast
 
 
-class _ConfirmDialog(QDialog):
+class _ConfirmDialog(FramelessDialog):
     """Minimal monochrome OLED confirmation dialog."""
 
     def __init__(self, title: str, message: str, confirm_text: str, cancel_text: str, parent=None):
-        super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+        super().__init__(parent, margins=(20, 18, 20, 18), spacing=12)
         self.setModal(True)
         self.setFixedWidth(360)
-        enable_win32_dwm_rounded_corners(self)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        bg = QWidget(self)
-        set_style_props(bg, dialogBg=True)
-        outer.addWidget(bg)
-
-        layout = QVBoxLayout(bg)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
-
-        lbl_t = QLabel(title)
-        set_style_props(lbl_t, role="title")
-        layout.addWidget(lbl_t)
+        layout = self.content_layout
+        self.add_dialog_header(title, show_close=False)
 
         lbl_m = QLabel(message)
         set_style_props(lbl_m, role="muted")
@@ -60,12 +48,10 @@ class _ConfirmDialog(QDialog):
         self.adjustSize()
 
 
-class ProfileSelectionDialog(QDialog):
+class ProfileSelectionDialog(FramelessDialog):
     def __init__(self, parent=None):
-        super().__init__(parent)
+        super().__init__(parent, margins=(20, 16, 20, 18), spacing=12)
         self.setWindowTitle(Trans.t("select_profile", "配置文件管理"))
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        enable_win32_dwm_rounded_corners(self)
 
         self._config = ConfigManager.load()
         pd_cfg = self._config.get("profile_dialog", {})
@@ -92,31 +78,9 @@ class ProfileSelectionDialog(QDialog):
         self._resize_margin = 8
         self._filter_installed = False
 
-        outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
-
-        self.main_wrapper = QWidget(self)
-        set_style_props(self.main_wrapper, dialogBg=True)
-        outer_layout.addWidget(self.main_wrapper)
-
-        layout = QVBoxLayout(self.main_wrapper)
-        layout.setContentsMargins(20, 16, 20, 18)
-        layout.setSpacing(12)
-
-        # Header
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        self.lbl_title = QLabel(Trans.t("select_profile", "配置文件管理"))
-        set_style_props(self.lbl_title, role="title")
-        header.addWidget(self.lbl_title)
-        header.addStretch()
-        btn_x = QPushButton("×")
-        set_style_props(btn_x, variant="icon-close")
-        btn_x.setFixedSize(26, 26)
-        btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_x.clicked.connect(self.reject)
-        header.addWidget(btn_x)
-        layout.addLayout(header)
+        self.main_wrapper = self.dialog_bg
+        layout = self.content_layout
+        self.add_dialog_header(Trans.t("select_profile", "配置文件管理"))
 
         # List
         self.list_widget = QListWidget()
@@ -183,9 +147,9 @@ class ProfileSelectionDialog(QDialog):
             if event.type() == QEvent.Type.MouseMove:
                 if not self._is_resizing and not self._is_moving:
                     pos = self.mapFromGlobal(event.globalPosition().toPoint())
-                    edges = self._hit_edges(pos.x(), pos.y())
+                    edges = hit_resize_edges(pos.x(), pos.y(), self.width(), self.height(), self._resize_margin)
                     if edges:
-                        self.setCursor(self._cursor_for_edges(edges))
+                        self.setCursor(cursor_for_resize_edges(edges))
                         return True
                     self.unsetCursor()
                 elif self._is_resizing:
@@ -224,7 +188,7 @@ class ProfileSelectionDialog(QDialog):
 
             elif event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
                 pos = self.mapFromGlobal(event.globalPosition().toPoint())
-                edges = self._hit_edges(pos.x(), pos.y())
+                edges = hit_resize_edges(pos.x(), pos.y(), self.width(), self.height(), self._resize_margin)
                 if edges:
                     self._is_resizing = True
                     self._resize_edge = edges
@@ -247,29 +211,6 @@ class ProfileSelectionDialog(QDialog):
                     return True
 
         return super().eventFilter(obj, event)
-
-    def _hit_edges(self, x: int, y: int) -> list[str]:
-        m = self._resize_margin
-        edges = []
-        if x <= m:
-            edges.append("left")
-        elif x >= self.width() - m:
-            edges.append("right")
-        if y <= m:
-            edges.append("top")
-        elif y >= self.height() - m:
-            edges.append("bottom")
-        return edges
-
-    @staticmethod
-    def _cursor_for_edges(edges: list[str]):
-        if ("left" in edges and "top" in edges) or ("right" in edges and "bottom" in edges):
-            return Qt.CursorShape.SizeFDiagCursor
-        if ("right" in edges and "top" in edges) or ("left" in edges and "bottom" in edges):
-            return Qt.CursorShape.SizeBDiagCursor
-        if "left" in edges or "right" in edges:
-            return Qt.CursorShape.SizeHorCursor
-        return Qt.CursorShape.SizeVerCursor
 
     def _handle_delete(self):
         selected_items = self.list_widget.selectedItems()
@@ -342,7 +283,7 @@ class ProfileSelectionDialog(QDialog):
                 font = item.font()
                 font.setBold(True)
                 item.setFont(font)
-                item.setForeground(QColor("#FFFFFF"))
+                item.setForeground(Theme.qcolor("text_primary"))
                 item.setToolTip(Trans.t("current_profile_tooltip", "当前使用的配置文件"))
             self.list_widget.addItem(item)
 

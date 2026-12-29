@@ -1,48 +1,23 @@
-from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QWidget
-)
+from PyQt6.QtWidgets import QGridLayout, QLabel, QPushButton, QFrame
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QKeyEvent
 from core.i18n import Trans
 from core.theme import set_style_props
-from core.window_utils import enable_win32_dwm_rounded_corners
+from widgets.frameless_dialog import FramelessDialog
 
 
-class AddKeyDialog(QDialog):
+class AddKeyDialog(FramelessDialog):
     def __init__(self, parent=None):
-        super().__init__(parent)
+        super().__init__(parent, margins=(20, 16, 20, 20), spacing=14)
         self.selected_key_code = None
         self.selected_key_type = "normal"
 
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
         self.setModal(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedWidth(440)
-        enable_win32_dwm_rounded_corners(self)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-
-        bg = QWidget(self)
-        set_style_props(bg, dialogBg=True)
-        outer.addWidget(bg)
-
-        layout = QVBoxLayout(bg)
-        layout.setContentsMargins(20, 16, 20, 20)
-        layout.setSpacing(14)
-
-        # Top row with close button
-        top_row = QHBoxLayout()
-        top_row.setContentsMargins(0, 0, 0, 0)
-        top_row.addStretch()
-        btn_close = QPushButton("×")
-        set_style_props(btn_close, variant="icon-close")
-        btn_close.setFixedSize(26, 26)
-        btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_close.clicked.connect(self.reject)
-        top_row.addWidget(btn_close)
-        layout.addLayout(top_row)
+        layout = self.content_layout
+        self.add_dialog_header(show_title=False, show_close=True, close_focusable=False)
 
         # Prompt badge
         self.lbl_prompt = QLabel()

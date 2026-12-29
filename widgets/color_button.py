@@ -1,7 +1,8 @@
 from PyQt6.QtWidgets import QPushButton, QSizePolicy
-from PyQt6.QtGui import QColor, QPainter, QFont, QPen, QPainterPath
-from PyQt6.QtCore import pyqtSignal, Qt, QRectF
+from PyQt6.QtGui import QColor, QPainter, QPen, QPainterPath
+from PyQt6.QtCore import pyqtSignal, Qt, QRect, QRectF
 from core.theme import Theme, set_style_props
+from widgets.ui_kit import draw_checkerboard
 
 
 class ColorButton(QPushButton):
@@ -57,7 +58,7 @@ class ColorButton(QPushButton):
 
         w, h = self.width(), self.height()
         swatch_w = 34
-        radius = 7
+        radius = Theme.px("radius_md")
 
         # Monochrome OLED Border
         border_color = Theme.qcolor("border_focus") if self._hover else Theme.qcolor("border_default")
@@ -73,12 +74,7 @@ class ColorButton(QPushButton):
         p.save()
         p.setClipPath(swatch_clip.intersected(swatch_path))
 
-        cell = 5
-        for row in range(0, h, cell):
-            for col in range(0, swatch_w, cell):
-                is_light = (row // cell + col // cell) % 2 == 0
-                c = QColor(68, 68, 72) if is_light else QColor(36, 36, 40)
-                p.fillRect(col, row, cell, cell, c)
+        draw_checkerboard(p, QRect(0, 0, swatch_w, h), cell=5)
 
         p.fillRect(1, 1, swatch_w, h - 2, QColor(*self._color))
         p.restore()
@@ -88,10 +84,7 @@ class ColorButton(QPushButton):
 
         r, g, b, a = self._color
         text = f"#{r:02X}{g:02X}{b:02X} · {int(round(a / 255.0 * 100))}%"
-        font = QFont("Consolas", 9) if QFont("Consolas").exactMatch() else QFont("monospace", 9)
-        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
-        p.setFont(font)
+        p.setFont(Theme.mono_font(9))
         p.setPen(Theme.qcolor("text_secondary") if self._hover else Theme.qcolor("text_muted"))
         text_rect = QRectF(swatch_w + 10, 0, w - swatch_w - 12, h)
         p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)

@@ -1,6 +1,7 @@
 import sys
-from PyQt6.QtCore import QRect
+from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QGuiApplication
+from core.theme import Theme
 
 
 def clamp_to_screens(x: int, y: int, w: int, h: int) -> tuple[int, int]:
@@ -50,11 +51,36 @@ def enable_win32_dwm_rounded_corners(widget) -> None:
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(pref), ctypes.sizeof(pref)
         )
-        # Subtle dark border matching #222226 (COLORREF is 0x00BBGGRR)
+        # Subtle dark border matching Theme's border_card token
         DWMWA_BORDER_COLOR = 34
-        border_color = ctypes.c_int(0x00262222)
+        border_color = ctypes.c_int(Theme.colorref("border_card"))
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_BORDER_COLOR, ctypes.byref(border_color), ctypes.sizeof(border_color)
         )
     except Exception:
         pass
+
+
+def hit_resize_edges(x: int, y: int, width: int, height: int, margin: int = 8) -> list[str]:
+    """Return which edges of a frameless window a local (x, y) point hits."""
+    edges = []
+    if x <= margin:
+        edges.append("left")
+    elif x >= width - margin:
+        edges.append("right")
+    if y <= margin:
+        edges.append("top")
+    elif y >= height - margin:
+        edges.append("bottom")
+    return edges
+
+
+def cursor_for_resize_edges(edges: list[str]) -> Qt.CursorShape:
+    """Map edge names from hit_resize_edges to the corresponding resize cursor."""
+    if ("left" in edges and "top" in edges) or ("right" in edges and "bottom" in edges):
+        return Qt.CursorShape.SizeFDiagCursor
+    if ("right" in edges and "top" in edges) or ("left" in edges and "bottom" in edges):
+        return Qt.CursorShape.SizeBDiagCursor
+    if "left" in edges or "right" in edges:
+        return Qt.CursorShape.SizeHorCursor
+    return Qt.CursorShape.SizeVerCursor

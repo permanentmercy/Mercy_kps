@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import QWidget
-from PyQt6.QtGui import QPainter, QColor, QMouseEvent
+from PyQt6.QtGui import QPainter, QMouseEvent
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF
 from core.theme import Theme
 
@@ -23,9 +23,9 @@ class SmoothSlider(QWidget):
         self.THUMB_R = 7
         self.TRACK_COLOR = Theme.qcolor("border_default")
         self.FILL_COLOR = Theme.qcolor("accent")
-        self.THUMB_COLOR = QColor("#FFFFFF")
+        self.THUMB_COLOR = Theme.qcolor("text_primary")
         self.THUMB_RING = Theme.qcolor("bg_base")
-        self.GLOW_COLOR = QColor(255, 255, 255, 36)
+        self.GLOW_COLOR = Theme.qcolor("accent", 36)
 
     def value(self) -> int:
         return self._val

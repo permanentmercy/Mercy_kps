@@ -13,7 +13,13 @@ from widgets.add_key_dialog import AddKeyDialog
 from widgets.toast import Toast
 from core.config_manager import ConfigManager
 from core.coordinate_utils import get_canvas_cell_size
-from core.window_utils import clamp_to_screens, enable_win32_taskbar_minimize, enable_win32_dwm_rounded_corners
+from core.window_utils import (
+    clamp_to_screens,
+    enable_win32_taskbar_minimize,
+    enable_win32_dwm_rounded_corners,
+    hit_resize_edges,
+    cursor_for_resize_edges,
+)
 from core.undo_manager import UndoManager
 from core.events import events
 from core.i18n import Trans
@@ -139,9 +145,9 @@ class ControlWindow(QWidget):
             if etype == QEvent.Type.MouseMove:
                 if not self._is_resizing:
                     pos = self.mapFromGlobal(e.globalPosition().toPoint())
-                    edges = self._hit_edges(pos.x(), pos.y())
+                    edges = hit_resize_edges(pos.x(), pos.y(), self.width(), self.height(), self._resize_margin)
                     if edges:
-                        self.setCursor(self._cursor_for_edges(edges))
+                        self.setCursor(cursor_for_resize_edges(edges))
                         return True
                     self.unsetCursor()
                 else:
@@ -149,7 +155,7 @@ class ControlWindow(QWidget):
                     return True
             elif etype == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:
                 pos = self.mapFromGlobal(e.globalPosition().toPoint())
-                edges = self._hit_edges(pos.x(), pos.y())
+                edges = hit_resize_edges(pos.x(), pos.y(), self.width(), self.height(), self._resize_margin)
                 if edges:
                     self._is_resizing = True
                     self._resize_edge = edges
@@ -171,29 +177,6 @@ class ControlWindow(QWidget):
                 if e.key() == Qt.Key.Key_Control and self.grid_canvas.format_painter_style:
                     self.grid_canvas.apply_format_painter()
         return super().eventFilter(obj, e)
-
-    def _hit_edges(self, x: int, y: int) -> list[str]:
-        m = self._resize_margin
-        edges = []
-        if x <= m:
-            edges.append("left")
-        elif x >= self.width() - m:
-            edges.append("right")
-        if y <= m:
-            edges.append("top")
-        elif y >= self.height() - m:
-            edges.append("bottom")
-        return edges
-
-    @staticmethod
-    def _cursor_for_edges(edges: list[str]):
-        if ("left" in edges and "top" in edges) or ("right" in edges and "bottom" in edges):
-            return Qt.CursorShape.SizeFDiagCursor
-        if ("right" in edges and "top" in edges) or ("left" in edges and "bottom" in edges):
-            return Qt.CursorShape.SizeBDiagCursor
-        if "left" in edges or "right" in edges:
-            return Qt.CursorShape.SizeHorCursor
-        return Qt.CursorShape.SizeVerCursor
 
     def _apply_resize(self, global_pos):
         delta = global_pos - self._drag_start_pos

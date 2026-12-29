@@ -1,9 +1,8 @@
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGroupBox,
-    QPushButton, QCheckBox, QScrollArea
+    QWidget, QVBoxLayout, QGroupBox, QPushButton, QCheckBox, QScrollArea
 )
 from PyQt6.QtCore import Qt, pyqtSignal
-from widgets.smooth_slider import SmoothSlider
+from widgets.ui_kit import create_slider_row
 from core.i18n import Trans
 from core.theme import set_style_props
 
@@ -54,7 +53,7 @@ class SidebarPanel(QScrollArea):
         vbox_rain.addWidget(self.chk_rain)
 
         rain_speed_val = rain_cfg.get("speed_up", 6)
-        self.lbl_rain_speed, self.lbl_rain_speed_val, self.slider_rain_speed = self._add_slider_row(
+        self.lbl_rain_speed, self.lbl_rain_speed_val, self.slider_rain_speed = create_slider_row(
             vbox_rain, 1, 30, rain_speed_val
         )
         self.slider_rain_speed.valueChanged.connect(self._on_rain_speed_live)
@@ -80,7 +79,7 @@ class SidebarPanel(QScrollArea):
         vbox_display.addWidget(self.chk_grid)
 
         grid_val = max(1, dw_cfg.get("grid_size", 2))
-        self.lbl_grid_size, self.lbl_grid_val, self.slider_grid = self._add_slider_row(
+        self.lbl_grid_size, self.lbl_grid_val, self.slider_grid = create_slider_row(
             vbox_display, 1, 10, grid_val
         )
         self.slider_grid.valueChanged.connect(lambda v: self.lbl_grid_val.setText(str(v)))
@@ -89,8 +88,8 @@ class SidebarPanel(QScrollArea):
         )
 
         eks_val = dw_cfg.get("editor_key_size", 60)
-        self.lbl_editor_key_size, self.lbl_editor_key_size_val, self.slider_editor_key_size = self._add_slider_row(
-            vbox_display, 30, 120, eks_val
+        self.lbl_editor_key_size, self.lbl_editor_key_size_val, self.slider_editor_key_size = create_slider_row(
+            vbox_display, 30, 120, eks_val, "px"
         )
         self.slider_editor_key_size.valueChanged.connect(lambda v: self.lbl_editor_key_size_val.setText(f"{v}px"))
         self.slider_editor_key_size.sliderReleased.connect(
@@ -98,8 +97,8 @@ class SidebarPanel(QScrollArea):
         )
 
         ks_val = dw_cfg.get("key_spacing", 0)
-        self.lbl_key_spacing, self.lbl_key_spacing_val, self.slider_key_spacing = self._add_slider_row(
-            vbox_display, -20, 20, ks_val
+        self.lbl_key_spacing, self.lbl_key_spacing_val, self.slider_key_spacing = create_slider_row(
+            vbox_display, -20, 20, ks_val, "px"
         )
         self.slider_key_spacing.valueChanged.connect(self._on_key_spacing_live)
         self.slider_key_spacing.sliderReleased.connect(
@@ -123,22 +122,6 @@ class SidebarPanel(QScrollArea):
 
         layout.addStretch()
         self.setWidget(content)
-
-    def _add_slider_row(self, parent_layout: QVBoxLayout, min_v: int, max_v: int, default_v: int):
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 2, 0, 0)
-        lbl = QLabel()
-        set_style_props(lbl, role="muted")
-        row.addWidget(lbl)
-        row.addStretch()
-        val_lbl = QLabel(str(default_v))
-        set_style_props(val_lbl, role="value")
-        row.addWidget(val_lbl)
-        parent_layout.addLayout(row)
-
-        slider = SmoothSlider(min_v, max_v, default_v)
-        parent_layout.addWidget(slider)
-        return lbl, val_lbl, slider
 
     def _on_rain_speed_live(self, val: int):
         self.lbl_rain_speed_val.setText(str(val))

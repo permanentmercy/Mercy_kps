@@ -4,20 +4,12 @@ from PyQt6.QtWidgets import (
     QPushButton, QCheckBox, QScrollArea, QComboBox, QLineEdit
 )
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal
-from widgets.smooth_slider import SmoothSlider
 from widgets.color_button import ColorButton
+from widgets.ui_kit import create_close_button, create_slider_row
 from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
 from core.theme import set_style_props
-
-
-class NonScrollSlider(SmoothSlider):
-    def __init__(self, min_val=0, max_val=100, default_val=0, parent=None):
-        super().__init__(min_val=min_val, max_val=max_val, default_val=default_val, parent=parent)
-
-    def wheelEvent(self, e):
-        e.ignore()
 
 
 class DraggablePropertyPanel(QFrame):
@@ -115,11 +107,7 @@ class DraggablePropertyPanel(QFrame):
         set_style_props(self.lbl_editing, role="panel-title")
         hdr_layout.addWidget(self.lbl_editing, 1)
 
-        self.btn_close_panel = QPushButton("×")
-        set_style_props(self.btn_close_panel, variant="icon-close")
-        self.btn_close_panel.setFixedSize(26, 26)
-        self.btn_close_panel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close_panel.clicked.connect(self.close_panel)
+        self.btn_close_panel = create_close_button(on_click=self.close_panel, parent=self.header)
         hdr_layout.addWidget(self.btn_close_panel)
 
         root.addWidget(self.header)
@@ -385,18 +373,7 @@ class DraggablePropertyPanel(QFrame):
         return row, lbl, btn
 
     def _make_slider_row(self, parent_layout: QVBoxLayout, min_v: int, max_v: int, field: str, unit: str, scale_div: float = 1.0):
-        hdr = QHBoxLayout()
-        hdr.setContentsMargins(0, 2, 0, 0)
-        lbl = QLabel()
-        set_style_props(lbl, role="muted")
-        hdr.addWidget(lbl)
-        hdr.addStretch()
-        val_lbl = QLabel()
-        set_style_props(val_lbl, role="value-sm")
-        hdr.addWidget(val_lbl)
-        parent_layout.addLayout(hdr)
-
-        slider = NonScrollSlider(min_v, max_v, min_v)
+        lbl, val_lbl, slider = create_slider_row(parent_layout, min_v, max_v, min_v, unit)
 
         def on_live(v):
             val_lbl.setText(f"{v}{unit}")
@@ -413,7 +390,6 @@ class DraggablePropertyPanel(QFrame):
 
         slider.valueChanged.connect(on_live)
         slider.sliderReleased.connect(on_release)
-        parent_layout.addWidget(slider)
         return lbl, val_lbl, slider
 
     # ── Binding & Data Loading ─────────────────────────────────────────────

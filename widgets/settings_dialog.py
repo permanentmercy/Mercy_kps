@@ -1,27 +1,25 @@
 import os
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QButtonGroup, QCheckBox, QGroupBox, QListWidget, QListWidgetItem, QFileDialog
 )
-from PyQt6.QtCore import Qt, QEvent
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication
 from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
 from core.theme import set_style_props
-from core.window_utils import clamp_to_screens, enable_win32_dwm_rounded_corners
+from core.window_utils import clamp_to_screens
+from widgets.frameless_dialog import FramelessDialog
 
 
-class SettingsDialog(QDialog):
+class SettingsDialog(FramelessDialog):
     def __init__(self, control_win, display_win, parent=None):
-        super().__init__(parent)
+        super().__init__(parent, margins=(20, 16, 20, 18), spacing=14, draggable=True)
         self.control_win = control_win
         self.display_win = display_win
-        self._filter_installed = False
 
         self.setWindowTitle(Trans.t("settings", "设置"))
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        enable_win32_dwm_rounded_corners(self)
 
         self.resize(500, 580)
         if parent:
@@ -34,35 +32,8 @@ class SettingsDialog(QDialog):
             )
             self.move(sx, sy)
 
-        self._is_moving = False
-        self._drag_start_pos = None
-        self._drag_start_geo = None
-
-        outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
-
-        self.main_wrapper = QWidget(self)
-        set_style_props(self.main_wrapper, dialogBg=True)
-        outer_layout.addWidget(self.main_wrapper)
-
-        layout = QVBoxLayout(self.main_wrapper)
-        layout.setContentsMargins(20, 16, 20, 18)
-        layout.setSpacing(14)
-
-        # Header
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        self.lbl_title = QLabel()
-        set_style_props(self.lbl_title, role="title")
-        header.addWidget(self.lbl_title)
-        header.addStretch()
-        btn_x = QPushButton("×")
-        set_style_props(btn_x, variant="icon-close")
-        btn_x.setFixedSize(26, 26)
-        btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_x.clicked.connect(self.reject)
-        header.addWidget(btn_x)
-        layout.addLayout(header)
+        layout = self.content_layout
+        self.add_dialog_header()
 
         # 1. Language
         self.lbl_lang = QLabel()
@@ -174,26 +145,6 @@ class SettingsDialog(QDialog):
 
         self.retranslate_ui()
 
-        app = QGuiApplication.instance()
-        if app:
-            app.installEventFilter(self)
-            self._filter_installed = True
-
-    def _remove_global_filter(self):
-        if self._filter_installed:
-            app = QGuiApplication.instance()
-            if app:
-                app.removeEventFilter(self)
-            self._filter_installed = False
-
-    def done(self, result):
-        self._remove_global_filter()
-        super().done(result)
-
-    def closeEvent(self, event):
-        self._remove_global_filter()
-        super().closeEvent(event)
-
     def retranslate_ui(self):
         self.lbl_title.setText(Trans.t("settings", "设置"))
         self.lbl_lang.setText(Trans.t("language", "语言 / Language"))
@@ -206,25 +157,6 @@ class SettingsDialog(QDialog):
         self.btn_add_app.setText(Trans.t("add_app", "添加应用"))
         self.btn_remove_app.setText(Trans.t("remove_selected", "删除选中"))
         self.btn_close.setText(Trans.t("close", "关闭"))
-
-    def eventFilter(self, obj, event):
-        if isinstance(obj, QWidget) and obj.window() == self:
-            if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-                pos = self.mapFromGlobal(event.globalPosition().toPoint())
-                if self.main_wrapper.rect().contains(pos) and obj in (self.main_wrapper, self.lbl_title):
-                    self._is_moving = True
-                    self._drag_start_pos = event.globalPosition()
-                    self._drag_start_geo = self.geometry()
-                    return True
-            elif event.type() == QEvent.Type.MouseMove and self._is_moving:
-                delta = event.globalPosition() - self._drag_start_pos
-                self.move(self._drag_start_geo.x() + int(delta.x()), self._drag_start_geo.y() + int(delta.y()))
-                return True
-            elif event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
-                if self._is_moving:
-                    self._is_moving = False
-                    return True
-        return super().eventFilter(obj, event)
 
     def _change_monitor(self, idx):
         screens = QGuiApplication.screens()

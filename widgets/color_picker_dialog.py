@@ -1,12 +1,14 @@
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSpinBox,
+    QDialog, QHBoxLayout, QLabel, QSpinBox,
     QLineEdit, QPushButton, QWidget, QGridLayout
 )
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal
-from PyQt6.QtGui import QPainter, QColor, QLinearGradient, QPen, QFont, QMouseEvent
+from PyQt6.QtGui import QPainter, QColor, QLinearGradient, QPen, QMouseEvent
 from core.i18n import Trans
 from core.theme import Theme, set_style_props
-from core.window_utils import clamp_to_screens, enable_win32_dwm_rounded_corners
+from core.window_utils import clamp_to_screens
+from widgets.frameless_dialog import FramelessDialog
+from widgets.ui_kit import draw_checkerboard
 
 
 class SVSquare(QWidget):
@@ -159,11 +161,7 @@ class AlphaStrip(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         w, h = self.width(), self.height()
-        cell = 6
-        for row in range(0, h, cell):
-            for col in range(0, w, cell):
-                c = QColor(120, 120, 124) if (row // cell + col // cell) % 2 == 0 else QColor(68, 68, 72)
-                p.fillRect(col, row, cell, cell, c)
+        draw_checkerboard(p, QRect(0, 0, w, h), cell=6)
 
         c_trans = QColor(self._color)
         c_trans.setAlpha(0)
@@ -194,13 +192,6 @@ class ColorPreview(QWidget):
         self._new = new
         self.update()
 
-    def _draw_checker(self, p, rect):
-        cell = 6
-        for row in range(0, rect.height(), cell):
-            for col in range(0, rect.width(), cell):
-                c = QColor(72, 72, 76) if (row // cell + col // cell) % 2 == 0 else QColor(42, 42, 46)
-                p.fillRect(rect.x() + col, rect.y() + row, cell, cell, c)
-
     def paintEvent(self, _):
         p = QPainter(self)
         w, h = self.width(), self.height()
@@ -208,16 +199,17 @@ class ColorPreview(QWidget):
         left = QRect(0, 0, half, h)
         right = QRect(half, 0, w - half, h)
 
-        self._draw_checker(p, left)
+        draw_checkerboard(p, left, cell=6)
         p.fillRect(left, self._old)
-        self._draw_checker(p, right)
+        draw_checkerboard(p, right, cell=6)
         p.fillRect(right, self._new)
 
-        p.setPen(QPen(QColor("#27272A"), 1))
+        p.setPen(QPen(Theme.qcolor("border_default"), 1))
+        p.drawRect(0, 0, w - 1, h - 1)
         p.drawLine(half, 0, half, h)
 
-        p.setFont(QFont("Segoe UI", 8))
-        p.setPen(QColor(220, 220, 220))
+        p.setFont(Theme.ui_font(8))
+        p.setPen(Theme.qcolor("text_secondary"))
         p.drawText(left, Qt.AlignmentFlag.AlignCenter, Trans.t("old_color", "旧"))
         p.drawText(right, Qt.AlignmentFlag.AlignCenter, Trans.t("new_color", "新"))
 
@@ -230,11 +222,9 @@ PRESETS = [
 ]
 
 
-class ColorPickerDialog(QDialog):
+class ColorPickerDialog(FramelessDialog):
     def __init__(self, initial_rgba=None, parent=None):
-        super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        enable_win32_dwm_rounded_corners(self)
+        super().__init__(parent, margins=(18, 16, 18, 18), spacing=12, draggable=True, drag_bar_height=46)
 
         rgba = initial_rgba or [255, 255, 255, 255]
         if len(rgba) == 3:
@@ -242,8 +232,6 @@ class ColorPickerDialog(QDialog):
         self._old_color = QColor(*rgba[:4])
         self._r, self._g, self._b, self._a = rgba[0], rgba[1], rgba[2], rgba[3]
         self._updating = False
-        self._drag_start_pos = None
-        self._drag_win_pos = None
 
         self._build_ui()
         self._sync_from_rgb()
@@ -267,63 +255,19 @@ class ColorPickerDialog(QDialog):
             )
             self.move(sx, sy)
 
-    def mousePressEvent(self, e: QMouseEvent):
-        if e.button() == Qt.MouseButton.LeftButton and e.position().y() < 46:
-            self._drag_start_pos = e.globalPosition().toPoint()
-            self._drag_win_pos = self.pos()
-            e.accept()
-            return
-        super().mousePressEvent(e)
-
-    def mouseMoveEvent(self, e: QMouseEvent):
-        if self._drag_start_pos is not None and e.buttons() == Qt.MouseButton.LeftButton:
-            delta = e.globalPosition().toPoint() - self._drag_start_pos
-            self.move(self._drag_win_pos + delta)
-            e.accept()
-            return
-        super().mouseMoveEvent(e)
-
-    def mouseReleaseEvent(self, e: QMouseEvent):
-        if e.button() == Qt.MouseButton.LeftButton and self._drag_start_pos is not None:
-            try:
-                from core.config_manager import ConfigManager
-                cfg = ConfigManager.load()
-                cfg.setdefault("display_window", {})["picker_x"] = self.x()
-                cfg["display_window"]["picker_y"] = self.y()
-                ConfigManager.save(cfg, save_profile=False)
-            except Exception:
-                pass
-            self._drag_start_pos = None
-            self._drag_win_pos = None
-        super().mouseReleaseEvent(e)
+    def on_drag_finished(self) -> None:
+        try:
+            from core.config_manager import ConfigManager
+            cfg = ConfigManager.load()
+            cfg.setdefault("display_window", {})["picker_x"] = self.x()
+            cfg["display_window"]["picker_y"] = self.y()
+            ConfigManager.save(cfg, save_profile=False)
+        except Exception:
+            pass
 
     def _build_ui(self):
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-
-        bg = QWidget()
-        set_style_props(bg, dialogBg=True)
-        outer.addWidget(bg)
-
-        root = QVBoxLayout(bg)
-        root.setContentsMargins(18, 16, 18, 18)
-        root.setSpacing(12)
-
-        # Header
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        self.lbl_title = QLabel(Trans.t("select_color", "选择颜色"))
-        set_style_props(self.lbl_title, role="title")
-        self.lbl_title.setCursor(Qt.CursorShape.SizeAllCursor)
-        header.addWidget(self.lbl_title)
-        header.addStretch()
-        btn_x = QPushButton("×")
-        set_style_props(btn_x, variant="icon-close")
-        btn_x.setFixedSize(26, 26)
-        btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_x.clicked.connect(self.reject)
-        header.addWidget(btn_x)
-        root.addLayout(header)
+        root = self.content_layout
+        self.add_dialog_header(Trans.t("select_color", "选择颜色"))
 
         picker_row = QHBoxLayout()
         picker_row.setSpacing(10)
@@ -340,6 +284,7 @@ class ColorPickerDialog(QDialog):
         alpha_row.setSpacing(8)
         lbl_a = QLabel("A")
         lbl_a.setFixedWidth(12)
+        set_style_props(lbl_a, role="muted")
         alpha_row.addWidget(lbl_a)
         self.alpha_strip = AlphaStrip()
         self.alpha_strip.changed.connect(self._on_alpha_strip_changed)
@@ -353,6 +298,7 @@ class ColorPickerDialog(QDialog):
         rgba_grid.setSpacing(6)
         for col, (ch, vmax) in enumerate([("R", 255), ("G", 255), ("B", 255), ("A", 255)]):
             lbl = QLabel(ch)
+            set_style_props(lbl, role="muted")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             rgba_grid.addWidget(lbl, 0, col)
             spin = QSpinBox()
@@ -369,7 +315,9 @@ class ColorPickerDialog(QDialog):
 
         hex_row = QHBoxLayout()
         hex_row.setSpacing(8)
-        hex_row.addWidget(QLabel("#"))
+        lbl_hash = QLabel("#")
+        set_style_props(lbl_hash, role="muted")
+        hex_row.addWidget(lbl_hash)
         self.edit_hex = QLineEdit()
         set_style_props(self.edit_hex, mono=True)
         self.edit_hex.setPlaceholderText("RRGGBBAA")
@@ -517,11 +465,7 @@ class _PresetSwatch(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        cell = 5
-        for row in range(0, h, cell):
-            for col in range(0, w, cell):
-                c = QColor(72, 72, 76) if (row // cell + col // cell) % 2 == 0 else QColor(42, 42, 46)
-                p.fillRect(col, row, cell, cell, c)
+        draw_checkerboard(p, QRect(0, 0, w, h), cell=5)
         p.setBrush(QColor(*self.rgba))
         p.setPen(QPen(Theme.qcolor("border_focus") if self._hover else Theme.qcolor("border_strong"), 1.3))
         p.drawRoundedRect(1, 1, w - 2, h - 2, 4, 4)

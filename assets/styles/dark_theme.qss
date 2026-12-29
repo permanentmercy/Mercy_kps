@@ -54,11 +54,6 @@ QLabel[role="value"] {
     font-size: {{font_size_sm}};
     font-weight: 600;
 }
-QLabel[role="value-sm"] {
-    color: {{text_primary}};
-    font-size: {{font_size_xs}};
-    font-weight: 600;
-}
 QLabel[role="dim"] {
     color: {{text_dim}};
     font-size: {{font_size_xs}};
@@ -118,8 +113,9 @@ QGroupBox::title {
     background-color: {{bg_base}};
     color: {{text_muted}};
 }
-QGroupBox QWidget,
-QGroupBox QLabel {
+QGroupBox .QWidget,
+QGroupBox QLabel,
+SmoothSlider {
     background-color: transparent;
 }
 
@@ -158,12 +154,15 @@ QPushButton[variant="primary"] {
     border: 1px solid {{accent}};
     font-weight: 600;
 }
+QPushButton:checked:hover,
 QPushButton[variant="primary"]:hover {
     background-color: {{accent_hover}};
     border: 1px solid {{accent_hover}};
 }
+QPushButton:checked:pressed,
 QPushButton[variant="primary"]:pressed {
     background-color: {{accent_pressed}};
+    border: 1px solid {{accent_pressed}};
 }
 
 QPushButton[variant="danger"] {
@@ -181,13 +180,9 @@ QPushButton[variant="danger"]:pressed {
 }
 
 QPushButton[variant="tile"] {
-    background-color: {{bg_control}};
-    border: 1px solid {{border_default}};
-    border-radius: {{radius_md}};
     color: {{text_secondary}};
     padding: 10px 12px;
     font-size: {{font_size_sm}};
-    font-weight: 500;
 }
 QPushButton[variant="tile"]:hover {
     background-color: {{bg_hover}};
@@ -195,7 +190,44 @@ QPushButton[variant="tile"]:hover {
     color: {{text_primary}};
 }
 QPushButton[variant="tile"]:pressed {
-    background-color: {{bg_base}};
+    background-color: {{bg_pressed}};
+}
+
+QPushButton[variant="pill"] {
+    background-color: {{bg_elevated}};
+    border: 1px solid {{border_default}};
+    border-radius: {{radius_pill}};
+    color: {{text_soft}};
+    font-size: {{font_size_sm}};
+    font-weight: 500;
+    padding: 3px 12px;
+    min-height: 24px;
+    max-height: 24px;
+}
+QPushButton[variant="pill"]:hover {
+    background-color: {{bg_hover}};
+    border-color: {{border_hover}};
+    color: {{text_primary}};
+}
+QPushButton[variant="pill"]:pressed {
+    background-color: {{bg_pressed}};
+    border-color: {{border_strong}};
+}
+QPushButton[variant="pill"]:checked {
+    background-color: {{accent}};
+    border-color: {{accent}};
+    color: {{accent_fg}};
+    font-weight: 600;
+}
+QPushButton[variant="pill"]:checked:hover {
+    background-color: {{accent_hover}};
+    border-color: {{accent_hover}};
+    color: {{accent_fg}};
+}
+QPushButton[variant="pill"]:checked:pressed {
+    background-color: {{accent_pressed}};
+    border-color: {{accent_pressed}};
+    color: {{accent_fg}};
 }
 
 QPushButton[variant="icon-close"] {
@@ -203,12 +235,12 @@ QPushButton[variant="icon-close"] {
     border: none;
     border-radius: {{radius_sm}};
     color: {{text_dim}};
-    font-size: 16px;
+    font-size: {{font_size_icon}};
     font-weight: 600;
     padding: 0;
 }
 QPushButton[variant="icon-close"]:hover {
-    background-color: {{border_default}};
+    background-color: {{bg_hover}};
     color: {{text_primary}};
 }
 
@@ -227,7 +259,7 @@ QCheckBox {
 QCheckBox::indicator {
     width: 17px;
     height: 17px;
-    border-radius: 5px;
+    border-radius: {{radius_xs}};
     border: 1px solid {{border_strong}};
     background-color: {{bg_base}};
 }
@@ -243,7 +275,7 @@ QCheckBox::indicator:checked {
 QLineEdit, QSpinBox, QComboBox {
     background-color: {{bg_base}};
     border: 1px solid {{border_default}};
-    border-radius: 7px;
+    border-radius: {{radius_md}};
     padding: 5px 10px;
     color: {{text_primary}};
     selection-background-color: {{accent}};
@@ -295,7 +327,7 @@ QListWidget {
     outline: none;
 }
 QListWidget::item {
-    border-radius: 5px;
+    border-radius: {{radius_xs}};
     padding: 6px 10px;
 }
 QListWidget::item:hover {
@@ -338,7 +370,7 @@ QMenu {
 }
 QMenu::item {
     padding: 6px 18px;
-    border-radius: 5px;
+    border-radius: {{radius_xs}};
 }
 QMenu::item:selected {
     background-color: {{accent}};
@@ -359,7 +391,7 @@ QScrollArea {
     border: none;
     background-color: transparent;
 }
-QScrollArea > QWidget > QWidget {
+QScrollArea > .QWidget > .QWidget {
     background-color: transparent;
 }
 QScrollBar:vertical {
@@ -435,42 +467,6 @@ QPushButton#btn_settings:pressed {
     background-image: url("assets/images/settings_pressed.svg");
     background-color: {{bg_elevated}};
 }
-QPushButton#btn_profile_pill {
-    background-color: {{bg_elevated}};
-    border: 1px solid {{border_default}};
-    border-radius: {{radius_pill}};
-    color: {{text_soft}};
-    font-size: {{font_size_sm}};
-    font-weight: 500;
-    padding: 3px 12px;
-    min-height: 24px;
-    max-height: 24px;
-}
-QPushButton#btn_profile_pill:hover {
-    background-color: {{bg_hover}};
-    border-color: {{border_hover}};
-    color: {{text_primary}};
-}
-QPushButton#btn_overlay_toggle {
-    background-color: {{bg_elevated}};
-    border: 1px solid {{border_default}};
-    border-radius: {{radius_pill}};
-    color: {{text_muted}};
-    font-size: {{font_size_xs}};
-    font-weight: 600;
-    padding: 3px 11px;
-    min-height: 24px;
-    max-height: 24px;
-}
-QPushButton#btn_overlay_toggle:hover {
-    border-color: {{border_hover}};
-    color: {{text_primary}};
-}
-QPushButton#btn_overlay_toggle:checked {
-    background-color: {{accent}};
-    border-color: {{accent}};
-    color: {{accent_fg}};
-}
 QPushButton[winBtn="true"] {
     background-color: transparent;
     border: none;
@@ -520,8 +516,8 @@ QFrame#FloatingEditPanel {
 QFrame#FloatingHeader {
     background-color: {{bg_elevated}};
     border-bottom: 1px solid {{border_card}};
-    border-top-left-radius: 11px;
-    border-top-right-radius: 11px;
+    border-top-left-radius: {{radius_xl_inner}};
+    border-top-right-radius: {{radius_xl_inner}};
 }
 QScrollArea#FloatingScroll,
 QWidget#FloatingBody {
@@ -529,20 +525,14 @@ QWidget#FloatingBody {
     border: none;
 }
 QFrame#FloatingEditPanel QGroupBox {
-    background-color: {{bg_surface}};
-    border: 1px solid {{border_card}};
-    border-radius: {{radius_md}};
     margin-top: 10px;
     padding: 12px 10px 10px 10px;
-    color: {{text_muted}};
-    font-size: {{font_size_xs}};
-    font-weight: 700;
 }
 QFrame#FloatingEditPanel QGroupBox::title {
     left: 10px;
     top: 2px;
     padding: 0 5px;
-    background-color: #0E0E11;
+    background-color: {{bg_floating_solid}};
 }
 
 /* ── 8. Unified Dialogs & Toast ───────────────────────────────────────── */
@@ -551,7 +541,7 @@ QDialog {
 }
 QWidget[dialogBg="true"] {
     background-color: {{bg_surface}};
-    border: 1px solid {{border_default}};
+    border: 1px solid {{border_card}};
 }
 QWidget[dialogBg="true"] QGroupBox::title {
     background-color: {{bg_surface}};

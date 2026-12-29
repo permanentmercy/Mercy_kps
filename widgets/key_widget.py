@@ -2,7 +2,7 @@ import copy
 import math
 import time
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QMouseEvent, QLinearGradient, QFontMetricsF, QPainterPath
+from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QMouseEvent, QLinearGradient, QFontMetricsF, QPainterPath
 from PyQt6.QtCore import Qt, QRectF, QPointF, QPropertyAnimation, QEasingCurve, pyqtProperty, QTimer
 from core.events import events
 from core.config_manager import ConfigManager
@@ -10,6 +10,7 @@ from core.coordinate_utils import get_display_window_mapped_size
 from core.key_listener import key_code_matches
 from core.spectrum_engine import SpectrumEngine
 from core.i18n import Trans
+from core.theme import Theme
 
 
 class KeyWidget(QWidget):
@@ -244,7 +245,8 @@ class KeyWidget(QWidget):
             border_c.append(255)
         border_w = self.cfg.get("border_width", 2)
         if self.is_preview and self.is_selected:
-            border_c = [255, 255, 255, 255]
+            focus_c = Theme.qcolor("border_focus")
+            border_c = [focus_c.red(), focus_c.green(), focus_c.blue(), focus_c.alpha()]
             border_w = 3
 
         radius = self.cfg.get("corner_radius", 10)
@@ -266,7 +268,7 @@ class KeyWidget(QWidget):
         # Subtle dashed guide for transparent visualizer in preview mode so it's easy to grab
         key_type = self.cfg.get("key_type", "normal")
         if self.is_preview and key_type == "kps_visualizer" and not self.is_selected and border_c[3] == 0:
-            p.setPen(QPen(QColor(255, 255, 255, 50), 1, Qt.PenStyle.DashLine))
+            p.setPen(QPen(Theme.qcolor("accent", 50), 1, Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(rect, radius, radius)
 
@@ -275,10 +277,7 @@ class KeyWidget(QWidget):
             text_c.append(255)
         p.setPen(QColor(*text_c))
 
-        font = QFont("Segoe UI", font_size)
-        font.setBold(self.cfg.get("font_bold", True))
-        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+        font = Theme.ui_font(font_size, bold=self.cfg.get("font_bold", True))
         p.setFont(font)
 
         global_cfg = ConfigManager.load().get("display_window", {})
@@ -505,10 +504,7 @@ class KeyWidget(QWidget):
             fs = self.cfg.get("font_size", 12)
             if self.is_preview:
                 fs = max(5, int(fs * self.scale_x))
-            font = QFont("Segoe UI", fs)
-            font.setBold(self.cfg.get("font_bold", True))
-            font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-            font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+            font = Theme.ui_font(fs, bold=self.cfg.get("font_bold", True))
             p.setFont(font)
             toy = self.cfg.get("text_offset_y", 0)
             if self.is_preview:

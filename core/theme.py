@@ -19,7 +19,10 @@ class Theme:
         "bg_hover": "#222226",
         "bg_pressed": "#0F0F12",
         "bg_floating": "rgba(14, 14, 17, 242)",
+        "bg_floating_solid": "#0E0E11",
         "bg_toast": "rgba(24, 24, 27, 245)",
+        "checker_light": "#48484C",
+        "checker_dark": "#2A2A2E",
 
         # Borders
         "border_subtle": "#1E1E22",
@@ -61,12 +64,15 @@ class Theme:
         "font_size_sm": "12px",
         "font_size_xs": "11px",
         "font_size_title": "15px",
+        "font_size_icon": "16px",
 
         # Radii
+        "radius_xs": "5px",
         "radius_sm": "6px",
         "radius_md": "8px",
         "radius_lg": "10px",
         "radius_xl": "12px",
+        "radius_xl_inner": "11px",
         "radius_pill": "12px",
     }
 
@@ -80,6 +86,34 @@ class Theme:
         if alpha is not None:
             c.setAlpha(alpha)
         return c
+
+    @classmethod
+    def px(cls, token: str) -> int:
+        val = cls.TOKENS[token].strip()
+        return int(val[:-2]) if val.endswith("px") else int(val)
+
+    @classmethod
+    def colorref(cls, token: str) -> int:
+        """Convert a #RRGGBB token into a Win32 COLORREF (0x00BBGGRR)."""
+        c = QColor(cls.TOKENS[token])
+        return (c.blue() << 16) | (c.green() << 8) | c.red()
+
+    @classmethod
+    def ui_font(cls, point_size: int = 10, bold: bool = False) -> QFont:
+        font = QFont("Segoe UI", point_size)
+        font.setBold(bold)
+        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+        font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+        return font
+
+    @classmethod
+    def mono_font(cls, point_size: int = 9, bold: bool = False) -> QFont:
+        family = "Consolas" if QFont("Consolas").exactMatch() else "monospace"
+        font = QFont(family, point_size)
+        font.setBold(bold)
+        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+        font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+        return font
 
     @classmethod
     def build_stylesheet(cls) -> str:

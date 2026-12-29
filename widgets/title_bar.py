@@ -31,6 +31,7 @@ class TitleBar(QWidget):
 
         self.btn_profile = QPushButton("")
         self.btn_profile.setObjectName("btn_profile_pill")
+        set_style_props(self.btn_profile, variant="pill")
         self.btn_profile.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_profile.clicked.connect(self.profile_clicked.emit)
         layout.addWidget(self.btn_profile)
@@ -39,6 +40,7 @@ class TitleBar(QWidget):
 
         self.btn_overlay = QPushButton("")
         self.btn_overlay.setObjectName("btn_overlay_toggle")
+        set_style_props(self.btn_overlay, variant="pill")
         self.btn_overlay.setCheckable(True)
         self.btn_overlay.setChecked(True)
         self.btn_overlay.setCursor(Qt.CursorShape.PointingHandCursor)

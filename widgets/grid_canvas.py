@@ -1,6 +1,6 @@
 import copy
 from PyQt6.QtWidgets import QWidget, QApplication
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QMouseEvent
+from PyQt6.QtGui import QPainter, QPen, QBrush, QMouseEvent
 from PyQt6.QtCore import Qt, QRect, pyqtSignal
 from widgets.key_widget import KeyWidget
 from core.config_manager import ConfigManager
@@ -227,7 +227,7 @@ class GridCanvas(QWidget):
 
         if grid_visible and grid > 0:
             cell_w, cell_h = get_canvas_cell_size(grid, editor_key_size)
-            p.setPen(QPen(QColor(255, 255, 255, 16), 1))
+            p.setPen(QPen(Theme.qcolor("accent", 16), 1))
 
             x = cell_w
             while x < self.width():
@@ -245,6 +245,6 @@ class GridCanvas(QWidget):
 
         # Monochrome white selection marquee
         if self._selection_rect is not None and not self._selection_rect.isEmpty():
-            p.setPen(QPen(QColor(255, 255, 255, 180), 1, Qt.PenStyle.DashLine))
-            p.setBrush(QBrush(QColor(255, 255, 255, 22)))
+            p.setPen(QPen(Theme.qcolor("accent", 180), 1, Qt.PenStyle.DashLine))
+            p.setBrush(QBrush(Theme.qcolor("accent", 22)))
             p.drawRect(self._selection_rect)
