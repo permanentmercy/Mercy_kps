@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QGridLayout, QLabel, QPushButton, QFrame
+from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QFrame
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QKeyEvent
 from core.i18n import Trans
@@ -72,12 +72,41 @@ class AddKeyDialog(FramelessDialog):
         grid.addWidget(self.btn_visualizer, 1, 1)
 
         layout.addLayout(grid)
+
+        line_mouse = QFrame()
+        line_mouse.setFrameShape(QFrame.Shape.HLine)
+        set_style_props(line_mouse, divider=True)
+        layout.addWidget(line_mouse)
+
+        self.lbl_mouse_prompt = QLabel()
+        set_style_props(self.lbl_mouse_prompt, role="muted")
+        self.lbl_mouse_prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.lbl_mouse_prompt)
+
+        mouse_row = QHBoxLayout()
+        mouse_row.setSpacing(6)
+        self._mouse_buttons: list[tuple[str, QPushButton]] = []
+        for code in ("mouse_left", "mouse_right", "mouse_middle", "mouse_x1", "mouse_x2"):
+            btn = QPushButton()
+            set_style_props(btn, variant="tile", size="sm")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _checked=False, c=code: self._select_mouse(c))
+            mouse_row.addWidget(btn)
+            self._mouse_buttons.append((code, btn))
+        layout.addLayout(mouse_row)
+
         self.retranslate_ui()
         self.adjustSize()
 
     def _select_special(self, key_type: str):
         self.selected_key_type = key_type
         self.selected_key_code = ""
+        self.accept()
+
+    def _select_mouse(self, mouse_code: str):
+        self.selected_key_type = "normal"
+        self.selected_key_code = mouse_code
         self.accept()
 
     def retranslate_ui(self):
@@ -88,6 +117,16 @@ class AddKeyDialog(FramelessDialog):
         self.btn_total.setText(Trans.t("add_key_total", "总点击数"))
         self.btn_active.setText(Trans.t("add_key_active", "当前触发"))
         self.btn_visualizer.setText(Trans.t("add_key_visualizer", "频谱可视化"))
+        self.lbl_mouse_prompt.setText(Trans.t("add_key_mouse_prompt", "或选择添加鼠标按键"))
+        fallbacks = {
+            "mouse_left": "左键",
+            "mouse_right": "右键",
+            "mouse_middle": "中键",
+            "mouse_x1": "侧键 1",
+            "mouse_x2": "侧键 2",
+        }
+        for code, btn in self._mouse_buttons:
+            btn.setText(Trans.t(code, fallbacks[code]))
 
     def showEvent(self, event):
         super().showEvent(event)

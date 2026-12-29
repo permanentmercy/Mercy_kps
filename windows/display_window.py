@@ -14,6 +14,7 @@ from widgets.rain_overlay import RainOverlay
 logger = get_logger("display_window")
 
 _GWL_EXSTYLE = -20
+_WS_EX_TRANSPARENT = 0x00000020
 _WS_EX_NOACTIVATE = 0x08000000
 _WS_EX_TOOLWINDOW = 0x00000080
 _GWL_HWNDPARENT = -8
@@ -44,6 +45,7 @@ class DisplayWindow(QWidget):
         self._hidden_owner = 0
         self._user_hidden = False
         self._dragging = False
+        self._click_through = bool(self._cfg.get("click_through", False))
 
         self.setWindowTitle("MercyKPS Overlay")
         self.setWindowFlags(
@@ -51,6 +53,7 @@ class DisplayWindow(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, self._click_through)
 
         mapped_win_w, mapped_win_h = get_display_window_mapped_size(self._cfg, self._config.get("keys", []))
         x = self._cfg.get("x", 100)
@@ -70,6 +73,30 @@ class DisplayWindow(QWidget):
 
         events.config_changed.connect(self._on_config_changed)
 
+    def is_click_through(self) -> bool:
+        return self._click_through
+
+    def set_click_through(self, enabled: bool) -> None:
+        self._click_through = bool(enabled)
+        if self._click_through:
+            self._dragging = False
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, self._click_through)
+        self._apply_win32_click_through()
+
+    def _apply_win32_click_through(self) -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = int(self.winId())
+            ex = ctypes.windll.user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
+            if self._click_through:
+                ex |= _WS_EX_TRANSPARENT | _WS_EX_NOACTIVATE
+            else:
+                ex = (ex & ~_WS_EX_TRANSPARENT) | _WS_EX_NOACTIVATE
+            ctypes.windll.user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, ex)
+        except Exception as exc:
+            logger.warning("Failed to update click-through window style: %s", exc)
+
     def showEvent(self, event):
         super().showEvent(event)
         if sys.platform == "win32" and not getattr(self, "_owner_hwnd_set", False):
@@ -84,6 +111,7 @@ class DisplayWindow(QWidget):
                     ctypes.windll.user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, ex | _WS_EX_NOACTIVATE)
             except Exception as exc:
                 logger.warning("Failed to attach hidden owner window: %s", exc)
+        self._apply_win32_click_through()
 
     def closeEvent(self, event):
         self._clear_children()
@@ -152,6 +180,9 @@ class DisplayWindow(QWidget):
     def _on_config_changed(self, new_config):
         self._config = new_config
         self._cfg = self._config.get("display_window", {})
+        click_through = bool(self._cfg.get("click_through", False))
+        if click_through != self._click_through:
+            self.set_click_through(click_through)
 
         mapped_win_w, mapped_win_h = get_display_window_mapped_size(self._cfg, self._config.get("keys", []))
         if self.width() != mapped_win_w or self.height() != mapped_win_h:
@@ -196,6 +227,9 @@ class DisplayWindow(QWidget):
             p.fillRect(self.rect(), QColor(*bg[:4]))
 
     def mousePressEvent(self, e: QMouseEvent):
+        if self._click_through:
+            e.ignore()
+            return
         if e.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
             self._drag_start = e.globalPosition().toPoint()

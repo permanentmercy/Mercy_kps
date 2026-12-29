@@ -190,6 +190,7 @@ class ConfigManager:
                 "grid_visible": True,
                 "grid_size": 2,
                 "grid_color": [255, 255, 255, 26],
+                "click_through": False,
                 "text_offset_y": 0,
                 "counter_offset_y": 20,
                 "editor_key_size": 60,

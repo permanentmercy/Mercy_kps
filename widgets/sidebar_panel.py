@@ -13,6 +13,7 @@ class SidebarPanel(QScrollArea):
     rain_speed_changed = pyqtSignal(int, bool)  # (value, save_to_disk)
     rain_fade_toggled = pyqtSignal(bool)
     grid_toggled = pyqtSignal(bool)
+    click_through_toggled = pyqtSignal(bool)
     grid_size_changed = pyqtSignal(int)
     editor_key_size_changed = pyqtSignal(int)
     key_spacing_changed = pyqtSignal(int, bool)  # (value, save_to_disk)
@@ -78,6 +79,11 @@ class SidebarPanel(QScrollArea):
         self.chk_grid.toggled.connect(self.grid_toggled.emit)
         vbox_display.addWidget(self.chk_grid)
 
+        self.chk_click_through = QCheckBox()
+        self.chk_click_through.setChecked(dw_cfg.get("click_through", False))
+        self.chk_click_through.toggled.connect(self.click_through_toggled.emit)
+        vbox_display.addWidget(self.chk_click_through)
+
         grid_val = max(1, dw_cfg.get("grid_size", 2))
         self.lbl_grid_size, self.lbl_grid_val, self.slider_grid = create_slider_row(
             vbox_display, 1, 10, grid_val
@@ -137,7 +143,8 @@ class SidebarPanel(QScrollArea):
 
         for w in (
             self.chk_listen, self.chk_rain, self.slider_rain_speed, self.chk_rain_fade,
-            self.chk_grid, self.slider_grid, self.slider_editor_key_size, self.slider_key_spacing,
+            self.chk_grid, self.chk_click_through, self.slider_grid, self.slider_editor_key_size,
+            self.slider_key_spacing,
         ):
             w.blockSignals(True)
 
@@ -149,6 +156,7 @@ class SidebarPanel(QScrollArea):
         self.chk_rain_fade.setChecked(rain.get("fade_enabled", True))
 
         self.chk_grid.setChecked(dw.get("grid_visible", True))
+        self.chk_click_through.setChecked(dw.get("click_through", False))
         gs = max(1, dw.get("grid_size", 2))
         self.slider_grid.setValue(gs)
         self.lbl_grid_val.setText(str(gs))
@@ -163,7 +171,8 @@ class SidebarPanel(QScrollArea):
 
         for w in (
             self.chk_listen, self.chk_rain, self.slider_rain_speed, self.chk_rain_fade,
-            self.chk_grid, self.slider_grid, self.slider_editor_key_size, self.slider_key_spacing,
+            self.chk_grid, self.chk_click_through, self.slider_grid, self.slider_editor_key_size,
+            self.slider_key_spacing,
         ):
             w.blockSignals(False)
 
@@ -178,6 +187,7 @@ class SidebarPanel(QScrollArea):
 
         self.group_display.setTitle("")
         self.chk_grid.setText(Trans.t("show_grid", "在编辑器显示网格"))
+        self.chk_click_through.setText(Trans.t("lock_overlay", "锁定浮窗穿透"))
         self.lbl_grid_size.setText(Trans.t("grid_size", "网格吸附密度"))
         self.lbl_editor_key_size.setText(Trans.t("editor_key_size", "画布缩放基准"))
         self.lbl_key_spacing.setText(Trans.t("key_spacing", "按键间距微调"))

@@ -81,6 +81,14 @@ class OffscreenUIBehaviorTests(unittest.TestCase):
         cw._perform_undo()
         self.assertEqual(ConfigManager.load()["keys"][0]["corner_radius"], 10)
 
+        # Verify overlay click-through toggle syncs config and DisplayWindow state
+        self.assertFalse(dw.is_click_through())
+        cw._toggle_click_through(True)
+        self.assertTrue(dw.is_click_through())
+        self.assertTrue(ConfigManager.load()["display_window"]["click_through"])
+        cw._toggle_click_through(False)
+        self.assertFalse(dw.is_click_through())
+
         # Clean shutdown releases event filters and timers without errors
         for dlg in (sd, pd, cd, ad, cp, ud):
             dlg.close()

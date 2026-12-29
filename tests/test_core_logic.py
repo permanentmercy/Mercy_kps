@@ -10,7 +10,7 @@ from core.coordinate_utils import (
     key_display_rect,
 )
 from core.i18n import Trans
-from core.key_listener import key_code_matches
+from core.key_listener import key_code_matches, mouse_button_to_code
 from core.spectrum_engine import SpectrumEngine
 from core.theme import Theme
 from core.undo_manager import UndoManager
@@ -46,6 +46,18 @@ class KeyCodeMatchTests(unittest.TestCase):
         self.assertTrue(key_code_matches("alt", "alt_gr"))
         self.assertFalse(key_code_matches("ctrl_l", "ctrl_r"))
         self.assertFalse(key_code_matches("", "a"))
+
+    def test_mouse_button_mapping(self):
+        class _FakeBtn:
+            def __init__(self, name):
+                self.name = name
+
+        self.assertEqual(mouse_button_to_code(_FakeBtn("left")), "mouse_left")
+        self.assertEqual(mouse_button_to_code(_FakeBtn("right")), "mouse_right")
+        self.assertEqual(mouse_button_to_code(_FakeBtn("middle")), "mouse_middle")
+        self.assertEqual(mouse_button_to_code(_FakeBtn("x1")), "mouse_x1")
+        self.assertEqual(mouse_button_to_code(_FakeBtn("x2")), "mouse_x2")
+        self.assertIsNone(mouse_button_to_code(_FakeBtn("unknown")))
 
 
 class UndoManagerTests(unittest.TestCase):

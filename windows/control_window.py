@@ -13,6 +13,7 @@ from widgets.add_key_dialog import AddKeyDialog
 from widgets.toast import Toast
 from core.config_manager import ConfigManager
 from core.coordinate_utils import get_canvas_cell_size
+from core.key_listener import MOUSE_DISPLAY_NAMES
 from core.window_utils import (
     clamp_to_screens,
     enable_win32_taskbar_minimize,
@@ -100,6 +101,7 @@ class ControlWindow(QWidget):
         self.sidebar.rain_speed_changed.connect(self._on_rain_speed_changed)
         self.sidebar.rain_fade_toggled.connect(self._toggle_rain_fade)
         self.sidebar.grid_toggled.connect(self._toggle_grid)
+        self.sidebar.click_through_toggled.connect(self._toggle_click_through)
         self.sidebar.grid_size_changed.connect(self._change_grid_size)
         self.sidebar.editor_key_size_changed.connect(self._change_editor_key_size)
         self.sidebar.key_spacing_changed.connect(self._on_key_spacing_changed)
@@ -347,6 +349,19 @@ class ControlWindow(QWidget):
         ConfigManager.save(save_profile=False)
         self.grid_canvas.update()
 
+    def _toggle_click_through(self, enabled: bool):
+        enabled = bool(enabled)
+        self._config.setdefault("display_window", {})["click_through"] = enabled
+        ConfigManager.save(save_profile=False)
+        self.display_win.set_click_through(enabled)
+        self.sidebar.chk_click_through.blockSignals(True)
+        self.sidebar.chk_click_through.setChecked(enabled)
+        self.sidebar.chk_click_through.blockSignals(False)
+        if hasattr(self, "action_lock_overlay") and self.action_lock_overlay:
+            self.action_lock_overlay.blockSignals(True)
+            self.action_lock_overlay.setChecked(enabled)
+            self.action_lock_overlay.blockSignals(False)
+
     def _change_grid_size(self, new_grid: int):
         old_grid = self._config.get("display_window", {}).get("grid_size", 2)
         if old_grid == new_grid:
@@ -419,7 +434,7 @@ class ControlWindow(QWidget):
         new_key["key_type"] = key_type
 
         if key_type == "normal":
-            new_key["display_name"] = key_code.upper()
+            new_key["display_name"] = MOUSE_DISPLAY_NAMES.get(key_code, key_code.upper())
             new_key["key_code"] = key_code
         elif key_type == "kps":
             new_key["display_name"] = "KPS"
@@ -568,6 +583,8 @@ class ControlWindow(QWidget):
             self.action_show_gui.setText(Trans.t("tray_open_settings", "打开编辑器"))
         if hasattr(self, "action_toggle_overlay") and self.action_toggle_overlay:
             self.action_toggle_overlay.setText(Trans.t("tray_toggle_overlay", "显示 / 隐藏浮窗"))
+        if hasattr(self, "action_lock_overlay") and self.action_lock_overlay:
+            self.action_lock_overlay.setText(Trans.t("tray_lock_overlay", "锁定浮窗穿透"))
         if hasattr(self, "action_check_update") and self.action_check_update:
             self.action_check_update.setText(Trans.t("tray_check_update", "检查更新"))
         if hasattr(self, "action_exit") and self.action_exit:

@@ -112,6 +112,11 @@ def main():
     action_toggle_overlay = tray_menu.addAction(Trans.t("tray_toggle_overlay", "显示 / 隐藏浮窗"))
     action_toggle_overlay.triggered.connect(control_win._toggle_overlay_visibility)
 
+    action_lock_overlay = tray_menu.addAction(Trans.t("tray_lock_overlay", "锁定浮窗穿透"))
+    action_lock_overlay.setCheckable(True)
+    action_lock_overlay.setChecked(bool(config.get("display_window", {}).get("click_through", False)))
+    action_lock_overlay.toggled.connect(control_win._toggle_click_through)
+
     action_check_update = tray_menu.addAction(Trans.t("tray_check_update", "检查更新"))
 
     tray_menu.addSeparator()
@@ -199,6 +204,7 @@ def main():
 
     control_win.action_show_gui = action_show_gui
     control_win.action_toggle_overlay = action_toggle_overlay
+    control_win.action_lock_overlay = action_lock_overlay
     control_win.action_check_update = action_check_update
     control_win.action_exit = action_exit
     control_win._request_app_exit = on_exit
