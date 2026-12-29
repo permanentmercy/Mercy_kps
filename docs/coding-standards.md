@@ -77,15 +77,23 @@
 
 ---
 
-## 五、测试与提交规范
+## 五、测试、CI 门禁与提交规范
 
-1. **行为优先测试**：
-   - 自动化校验聚焦功能行为、配置/坐标逻辑、静态规范门禁与 PyQt6 离屏启动冒烟，不编写脆弱的像素坐标断言。
+1. **行为优先测试（禁止纯样式/像素断言）**：
+   - `tests/` 存放核心业务逻辑与离屏 PyQt6 行为测试（`test_core_logic.py`、`test_config_manager.py`、`test_ui_behavior.py`）；`scripts/tests/` 存放发布与日志基础设施测试。
+   - 测试聚焦坐标换算、撤销重做、频谱算法、配置持久化和生命周期清理，禁止编写脆弱的像素坐标或样式字符串断言。
 2. **提交前必跑检查**：
    ```powershell
-   python -m compileall -q main.py core widgets windows scripts
-   python scripts/check_standards.py --with-ui
+   python -m compileall -q main.py core widgets windows scripts tests
+   python scripts/check_standards.py --with-ui --audit-errors
+   python -m unittest discover -s tests -v
+   python -m unittest discover -s scripts/tests -v
    ```
-3. **Git 与协作文档**：
-   - 按改动主题分 commit，仅暂存业务与工程代码，严禁提交 `setting.json`、`settings/`、`public/`、`AGENTS.md`、`crash.txt` 等本地文件。
+3. **CI 分阶段门禁（`.github/workflows/ci.yml`）**：
+   - `lint_and_standards`（Ubuntu 快速检查）：`compileall` → `ruff check` → `check_standards.py --audit-errors`（校验 QSS 令牌/选择器、SVG 调色板、弹窗基类复用、无括号文案、无运行期 `print`、无 `core/` 反向依赖、版本一致与错误日志审计）→ `scripts/tests`。
+   - `test_windows_core_and_ui`（Windows）：完整运行 `tests/` 核心与离屏 UI 行为测试 + `check_standards.py --with-ui`。
+4. **真机桌面人工验收**：
+   - 自动化测试无法替代硬件与系统钩子链路验证：涉及全局按键监听、键雨特效、WASAPI 音频频谱、开机/关联启动或浮窗拖拽的改动，合并前须在 Windows 桌面实际运行 `python main.py` 复核。
+5. **Git 与协作文档**：
+   - 按改动主题分 commit，仅暂存业务与工程代码，严禁提交 `setting.json`、`settings/`、`public/`、`AGENTS.md`、`logs/`、`release-packages/`、`crash.txt` 等本地文件。
    - 阶段规划与执行结果文档统一记录在 `public/<功能模块>/<版本>/plan.md` 与 `result.md`，并在每次规划与完成后同步更新 `public/plan.md`。

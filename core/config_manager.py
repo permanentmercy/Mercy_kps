@@ -18,7 +18,7 @@ class ConfigManager:
         p = Path(profile_str)
         if p.is_absolute():
             return p
-        return get_data_path(profile_str)
+        return cls.PATH.parent / p
 
     @classmethod
     def load(cls, force=False) -> dict:

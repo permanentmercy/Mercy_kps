@@ -16,8 +16,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  standards_and_smoke:
-    name: Standards & UI Smoke Check
+  lint_and_standards:
+    name: Lint, Standards & Script Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Ruff
+        run: python -m pip install ruff
+
+      - name: Compile check all Python sources
+        run: python -m compileall -q main.py core widgets windows scripts tests
+
+      - name: Run Ruff lint check
+        run: ruff check --select E,F,W,B main.py core widgets windows scripts tests
+
+      - name: Run static standards gate & error-logging audit
+        run: python scripts/check_standards.py --audit-errors
+
+      - name: Run release & logger unit tests
+        run: python -m unittest discover -s scripts/tests -v
+
+  test_windows_core_and_ui:
+    name: Windows Core & Offscreen UI Tests
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -33,11 +61,8 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Compile check all Python sources
-        run: python -m compileall -q main.py core widgets windows scripts
+      - name: Run core & offscreen UI behavior tests
+        run: python -m unittest discover -s tests -v
 
-      - name: Run coding & style standards gate
+      - name: Run full standards gate with UI smoke
         run: python scripts/check_standards.py --with-ui
-
-      - name: Run release script unit tests
-        run: python -m unittest discover -s scripts/tests

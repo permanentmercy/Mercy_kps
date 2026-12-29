@@ -8,6 +8,7 @@ Run locally or in CI:
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import re
 import sys
@@ -33,8 +34,24 @@ def _iter_py_files(dirs: tuple[str, ...]) -> list[Path]:
     return files
 
 
+def _load_theme_tokens() -> dict[str, str]:
+    """Parse Theme.TOKENS from core/theme.py via AST so static checks need no PyQt6."""
+    theme_path = ROOT / "core" / "theme.py"
+    tree = ast.parse(theme_path.read_text(encoding="utf-8"), filename="core/theme.py")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "Theme":
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.target.id == "TOKENS":
+                    return ast.literal_eval(item.value)
+                if isinstance(item, ast.Assign):
+                    for tgt in item.targets:
+                        if isinstance(tgt, ast.Name) and tgt.id == "TOKENS":
+                            return ast.literal_eval(item.value)
+    raise RuntimeError("Could not parse Theme.TOKENS from core/theme.py")
+
+
 def check_qss_tokens_and_rules(errors: list[str]) -> None:
-    from core.theme import Theme
+    tokens = _load_theme_tokens()
 
     qss_path = ROOT / "assets" / "styles" / "dark_theme.qss"
     raw = qss_path.read_text(encoding="utf-8")
@@ -52,18 +69,20 @@ def check_qss_tokens_and_rules(errors: list[str]) -> None:
         errors.append("dark_theme.qss: blanket 'QGroupBox QWidget' selector found; use 'QGroupBox .QWidget'")
 
     # 3. No unresolved {{token}} placeholders after build
-    rendered = Theme.build_stylesheet()
+    rendered = raw
+    for key, value in tokens.items():
+        rendered = rendered.replace(f"{{{{{key}}}}}", value)
     leftover = sorted(set(re.findall(r"\{\{[^}]+\}\}", rendered)))
     if leftover:
         errors.append(f"dark_theme.qss: unresolved Theme tokens: {', '.join(leftover)}")
 
 
 def check_svg_palette(errors: list[str]) -> None:
-    from core.theme import Theme
+    tokens = _load_theme_tokens()
 
     allowed = {
         v.upper()
-        for v in Theme.TOKENS.values()
+        for v in tokens.values()
         if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v)
     }
     svg_dir = ROOT / "assets" / "images"
@@ -123,6 +142,59 @@ def check_python_style_reuse(errors: list[str]) -> None:
                     errors.append(f"{rel}:{idx}: inherit from FramelessDialog instead of QDialog directly")
 
 
+def check_module_boundaries(errors: list[str]) -> None:
+    """Enforce unidirectional dependency: core/ must never import widgets/ or windows/."""
+    for path in sorted((ROOT / "core").rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top in ("widgets", "windows"):
+                        errors.append(f"{rel}:{node.lineno}: core/ must not import '{alias.name}'")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top = node.module.split(".")[0]
+                if top in ("widgets", "windows"):
+                    errors.append(f"{rel}:{node.lineno}: core/ must not import from '{node.module}'")
+
+
+def check_version_sync(errors: list[str]) -> None:
+    """Ensure pyproject.toml and core/version.py stay in sync."""
+    from scripts.release import read_versions
+
+    versions = read_versions(ROOT)
+    if len(set(versions.values())) != 1:
+        errors.append(f"Version mismatch across files: {versions}")
+
+
+def audit_error_logging() -> list[str]:
+    """Review aid (modeled on NonsPlayer check-error-logging): report silent exception blocks."""
+    warnings: list[str] = []
+    log_names = {"debug", "info", "warning", "error", "critical", "exception", "write_crash_report"}
+    for path in _iter_py_files(("core", "widgets", "windows")):
+        rel = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ExceptHandler):
+                continue
+            has_log = False
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Call):
+                    fn = sub.func
+                    if isinstance(fn, ast.Attribute) and fn.attr in log_names:
+                        has_log = True
+                        break
+                    if isinstance(fn, ast.Name) and fn.id in log_names:
+                        has_log = True
+                        break
+            if not has_log and node.name is not None:
+                warnings.append(
+                    f"{rel}:{node.lineno}: except handler binds '{node.name}' without logging"
+                )
+    return warnings
+
+
 def check_i18n_labels(errors: list[str]) -> None:
     from core.i18n import Trans
 
@@ -171,15 +243,31 @@ def check_ui_smoke(errors: list[str]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="MercyKPS coding & style standards gate")
     parser.add_argument("--with-ui", action="store_true", help="Also run offscreen PyQt6 UI smoke test")
+    parser.add_argument(
+        "--audit-errors",
+        action="store_true",
+        help="Print review warnings for caught exceptions without logging",
+    )
     args = parser.parse_args()
 
     errors: list[str] = []
     check_qss_tokens_and_rules(errors)
     check_svg_palette(errors)
     check_python_style_reuse(errors)
+    check_module_boundaries(errors)
+    check_version_sync(errors)
     check_i18n_labels(errors)
     if args.with_ui:
         check_ui_smoke(errors)
+
+    if args.audit_errors:
+        warnings = audit_error_logging()
+        if warnings:
+            print("Error-logging review warnings:")
+            for w in warnings:
+                print(f"  [warn] {w}")
+        else:
+            print("Error-logging audit: no unlogged named exception handlers found")
 
     if errors:
         print("Standards check FAILED:")
