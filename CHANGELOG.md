@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-30
+
+![MercyKPS v2.4.2](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.4.2/docs/release-banner.png)
+
+新增纯 Python 零依赖 FFT 与音频环形缓冲实现，发行包彻底移除 NumPy / OpenBLAS（~57 MB 原始体积），进一步大幅压缩便携包与安装包体积。
+
+### 优化
+
+- `core/spectrum_engine.py` 与 `core/audio_capture.py` 新增纯 Python 零依赖 1024 点预计算基-2 FFT 与 `array('f')` 环形缓冲回退实现（~2.2 ms/帧，保持 60 FPS 流畅）。
+- 发行打包排除 `numpy` / `scipy_openblas`（原始 ~57 MB）及 `avcodec` / `avformat` / `avutil` / `swscale` / `swresample` 多媒体 DLL，进一步大幅缩减便携 ZIP 与 Windows 安装包体积。
+
 ## [2.4.1] - 2026-12-30
 
 ![MercyKPS v2.4.1](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.4.1/docs/release-banner.png)
