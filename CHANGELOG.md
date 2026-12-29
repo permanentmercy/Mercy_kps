@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-30
+
+![MercyKPS v2.4.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.4.0/docs/release-banner.png)
+
+新增自定义按下背景色、键雨方向切换、峰值 KPS / 实时 BPM 组件以及配置方案导入导出。
+
+### 新增
+
+- 支持为每个按键独立配置按下背景色（`pressed_bg_color`），未配置时自动对纯黑/纯白按键提供高对比度回退。
+- 键雨特效支持「向上 / 向下」方向切换，可在侧边栏「键雨效果」卡片一键调整。
+- 新增「峰值 KPS（`max_kps`）」与「实时 BPM（`bpm`）」特殊统计组件。
+- 配置方案管理新增 JSON「导入配置」与「导出配置」（带格式校验与重名自动编号）。
+
+### 修复
+
+- 收窄 `core/logger.py` 中的异常处理并补齐中英文翻译与单元测试（33 项核心/UI 用例）。
+
 ## [2.3.0] - 2026-12-30
 
 ![MercyKPS v2.3.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.3.0/docs/release-banner.png)
