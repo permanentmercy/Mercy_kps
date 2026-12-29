@@ -173,7 +173,7 @@ void OverlayWindow::release_surface() {
 }
 
 Gdiplus::Font* OverlayWindow::get_font(int size, bool bold) {
-    const int clamped = std::max(6, size);
+    const int clamped = std::max(4, size);
     const uint32_t key = (static_cast<uint32_t>(clamped) << 1) | (bold ? 1u : 0u);
     auto it = font_cache_.find(key);
     if (it != font_cache_.end()) return it->second.get();
@@ -349,15 +349,35 @@ void OverlayWindow::on_input(const std::string& key_code, bool pressed) {
         rain_.on_key_release(key_code);
     }
 
+    const auto now_input = std::chrono::steady_clock::now();
     for (size_t i = 0; i < cfg_.keys.size() && i < key_states_.size(); ++i) {
         auto& k = cfg_.keys[i];
         if (k.key_type != "normal") continue;
         if (!key_code_matches(k.key_code, key_code)) continue;
-        if (pressed && !key_states_[i].pressed) {
-            key_states_[i].pressed = true;
+        auto& st = key_states_[i];
+        if (pressed && !st.pressed) {
+            st.pressed = true;
+            if (std::fabs(k.press_scale - st.scale) > 0.0001f) {
+                st.anim_start_scale = st.scale;
+                st.anim_target_scale = k.press_scale;
+                st.anim_start_time = now_input;
+                st.animating = true;
+            } else {
+                st.scale = k.press_scale;
+                st.animating = false;
+            }
             dirty_ = true;
-        } else if (!pressed && key_states_[i].pressed) {
-            key_states_[i].pressed = false;
+        } else if (!pressed && st.pressed) {
+            st.pressed = false;
+            if (std::fabs(1.0f - st.scale) > 0.0001f) {
+                st.anim_start_scale = st.scale;
+                st.anim_target_scale = 1.0f;
+                st.anim_start_time = now_input;
+                st.animating = true;
+            } else {
+                st.scale = 1.0f;
+                st.animating = false;
+            }
             k.counter += 1;
             dirty_ = true;
         }
@@ -376,14 +396,22 @@ void OverlayWindow::on_timer_tick() {
 
     bool animating = false;
 
+    constexpr double kPressAnimMs = 80.0;
+    const auto now_tick = std::chrono::steady_clock::now();
     for (size_t i = 0; i < cfg_.keys.size() && i < key_states_.size(); ++i) {
-        float target = key_states_[i].pressed ? cfg_.keys[i].press_scale : 1.0f;
-        float diff = target - key_states_[i].scale;
-        if (std::fabs(diff) > 0.002f) {
-            key_states_[i].scale += diff * 0.38f;
+        auto& st = key_states_[i];
+        if (!st.animating) continue;
+        const double elapsed_ms =
+            std::chrono::duration<double, std::milli>(now_tick - st.anim_start_time).count();
+        if (elapsed_ms >= kPressAnimMs) {
+            st.scale = st.anim_target_scale;
+            st.animating = false;
             animating = true;
-        } else if (key_states_[i].scale != target) {
-            key_states_[i].scale = target;
+        } else {
+            const float t = static_cast<float>(std::clamp(elapsed_ms / kPressAnimMs, 0.0, 1.0));
+            const float inv = 1.0f - t;
+            const float t_eased = 1.0f - inv * inv;  // OutQuad
+            st.scale = st.anim_start_scale + (st.anim_target_scale - st.anim_start_scale) * t_eased;
             animating = true;
         }
     }
@@ -516,7 +544,10 @@ void OverlayWindow::render() {
         int cur_bpm = 0;
         stats_.snapshot(cur_kps, max_kps, cur_bpm);
 
-        Gdiplus::StringFormat fmt;
+        Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+        fmt.SetFormatFlags(fmt.GetFormatFlags() |
+                           Gdiplus::StringFormatFlagsNoWrap |
+                           Gdiplus::StringFormatFlagsNoClip);
         fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
         fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
         static const std::wstring kEmptyWide;
@@ -538,10 +569,12 @@ void OverlayWindow::render() {
             g.TranslateTransform(-cx, -cy);
 
             float bw = static_cast<float>(std::max(0, k.border_width));
-            float inset = bw * 0.5f;
+            float inset = std::max(0.5f, bw * 0.5f);
+            float bg_w = std::max(1.0f, static_cast<float>(r.w) - std::max(1.0f, bw));
+            float bg_h = std::max(1.0f, static_cast<float>(r.h) - std::max(1.0f, bw));
             Gdiplus::GraphicsPath path;
-            add_rounded_rect(path, r.x + inset, r.y + inset, r.w - bw, r.h - bw,
-                             static_cast<float>(k.corner_radius));
+            add_rounded_rect(path, static_cast<float>(r.x) + inset, static_cast<float>(r.y) + inset,
+                             bg_w, bg_h, static_cast<float>(k.corner_radius));
 
             ColorRGBA fill = is_pressed ? resolve_pressed_bg(k) : k.bg_color;
             Gdiplus::SolidBrush fill_brush(Gdiplus::Color(fill.a, fill.r, fill.g, fill.b));
@@ -582,76 +615,181 @@ void OverlayWindow::render() {
                 int actual_n = static_cast<int>(viz_draw_bars_.size());
                 float total_gap = gap * std::max(0, actual_n - 1);
                 float bar_w = std::max(1.5f, (draw_w - total_gap) / std::max(1, actual_n));
-                auto lerp_c = [&](float t, int boost = 0) -> Gdiplus::Color {
-                    auto cl = [](int v) -> BYTE { return static_cast<BYTE>(std::clamp(v, 0, 255)); };
-                    int rr = static_cast<int>(k.viz_color_start.r + (k.viz_color_end.r - k.viz_color_start.r) * t) + boost;
-                    int gg = static_cast<int>(k.viz_color_start.g + (k.viz_color_end.g - k.viz_color_start.g) * t) + boost;
-                    int bb = static_cast<int>(k.viz_color_start.b + (k.viz_color_end.b - k.viz_color_start.b) * t) + boost;
-                    int aa = static_cast<int>(k.viz_color_start.a + (k.viz_color_end.a - k.viz_color_start.a) * t);
-                    return Gdiplus::Color(cl(aa), cl(rr), cl(gg), cl(bb));
+                auto clamp_byte = [](int v) -> BYTE {
+                    return static_cast<BYTE>(std::clamp(v, 0, 255));
+                };
+                auto lerp_rgba = [&](float t, int& out_r, int& out_g, int& out_b, int& out_a) {
+                    out_r = static_cast<int>(k.viz_color_start.r + (k.viz_color_end.r - k.viz_color_start.r) * t);
+                    out_g = static_cast<int>(k.viz_color_start.g + (k.viz_color_end.g - k.viz_color_start.g) * t);
+                    out_b = static_cast<int>(k.viz_color_start.b + (k.viz_color_end.b - k.viz_color_start.b) * t);
+                    out_a = static_cast<int>(k.viz_color_start.a + (k.viz_color_end.a - k.viz_color_start.a) * t);
                 };
 
-                g.SetClip(Gdiplus::RectF(r.x + margin, r.y + margin, draw_w, draw_h));
+                const float left_x = static_cast<float>(r.x) + margin;
+                const float right_x = left_x + draw_w;
+                const float top_y = static_cast<float>(r.y) + margin;
+                const float bottom_y = static_cast<float>(r.y + r.h) - margin;
+
+                g.SetClip(Gdiplus::RectF(left_x, top_y, draw_w, draw_h));
                 if (k.viz_style == "wave" && actual_n >= 2) {
                     wave_pts_.clear();
                     wave_pts_.reserve(static_cast<size_t>(actual_n));
                     float step_x = draw_w / static_cast<float>(actual_n - 1);
                     for (int bi = 0; bi < actual_n; ++bi) {
-                        float px = r.x + margin + bi * step_x;
-                        float py = r.y + r.h - margin - draw_h * max_h_pct * std::clamp(viz_draw_bars_[static_cast<size_t>(bi)], 0.0f, 1.0f);
+                        float px = left_x + static_cast<float>(bi) * step_x;
+                        float py = bottom_y - draw_h * max_h_pct *
+                                   std::clamp(viz_draw_bars_[static_cast<size_t>(bi)], 0.0f, 1.0f);
                         wave_pts_.emplace_back(px, py);
                     }
-                    Gdiplus::Pen wave_pen(lerp_c(0.5f, 40), 2.0f);
-                    g.DrawCurve(&wave_pen, wave_pts_.data(), actual_n);
+
+                    Gdiplus::GraphicsPath stroke_path;
+                    Gdiplus::GraphicsPath fill_path;
+                    fill_path.AddLine(wave_pts_.front().X, bottom_y,
+                                      wave_pts_.front().X, wave_pts_.front().Y);
+                    for (int bi = 0; bi + 1 < actual_n; ++bi) {
+                        const float x0 = wave_pts_[static_cast<size_t>(bi)].X;
+                        const float y0 = wave_pts_[static_cast<size_t>(bi)].Y;
+                        const float x1 = wave_pts_[static_cast<size_t>(bi + 1)].X;
+                        const float y1 = wave_pts_[static_cast<size_t>(bi + 1)].Y;
+                        const float mid_x = (x0 + x1) * 0.5f;
+                        stroke_path.AddBezier(x0, y0, mid_x, y0, mid_x, y1, x1, y1);
+                        fill_path.AddBezier(x0, y0, mid_x, y0, mid_x, y1, x1, y1);
+                    }
+                    fill_path.AddLine(wave_pts_.back().X, wave_pts_.back().Y,
+                                      wave_pts_.back().X, bottom_y);
+                    fill_path.CloseFigure();
+
+                    Gdiplus::Color fill_start(
+                        clamp_byte(static_cast<int>(k.viz_color_start.a * 0.65f)),
+                        k.viz_color_start.r,
+                        k.viz_color_start.g,
+                        k.viz_color_start.b);
+                    Gdiplus::Color fill_end(
+                        clamp_byte(static_cast<int>(k.viz_color_end.a * 0.65f)),
+                        k.viz_color_end.r,
+                        k.viz_color_end.g,
+                        k.viz_color_end.b);
+                    Gdiplus::LinearGradientBrush fill_grad(
+                        Gdiplus::PointF(left_x, bottom_y),
+                        Gdiplus::PointF(right_x, bottom_y),
+                        fill_start,
+                        fill_end);
+                    fill_grad.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+                    g.FillPath(&fill_grad, &fill_path);
+
+                    Gdiplus::Color stroke_start(
+                        clamp_byte(static_cast<int>(k.viz_color_start.a) + 35),
+                        clamp_byte(static_cast<int>(k.viz_color_start.r) + 50),
+                        clamp_byte(static_cast<int>(k.viz_color_start.g) + 50),
+                        clamp_byte(static_cast<int>(k.viz_color_start.b) + 50));
+                    Gdiplus::Color stroke_end(
+                        clamp_byte(static_cast<int>(k.viz_color_end.a) + 35),
+                        clamp_byte(static_cast<int>(k.viz_color_end.r) + 50),
+                        clamp_byte(static_cast<int>(k.viz_color_end.g) + 50),
+                        clamp_byte(static_cast<int>(k.viz_color_end.b) + 50));
+                    Gdiplus::LinearGradientBrush stroke_grad(
+                        Gdiplus::PointF(left_x, bottom_y),
+                        Gdiplus::PointF(right_x, bottom_y),
+                        stroke_start,
+                        stroke_end);
+                    stroke_grad.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+                    Gdiplus::Pen wave_pen(&stroke_grad, 2.0f);
+                    wave_pen.SetStartCap(Gdiplus::LineCapRound);
+                    wave_pen.SetEndCap(Gdiplus::LineCapRound);
+                    wave_pen.SetLineJoin(Gdiplus::LineJoinRound);
+                    g.DrawPath(&wave_pen, &stroke_path);
                 } else if (k.viz_style == "led") {
-                    constexpr float seg_h = 3.0f;
-                    constexpr float seg_gap = 2.0f;
+                    const float seg_h = std::max(2.5f, draw_h / 18.0f);
+                    const float seg_gap = std::max(1.0f, seg_h * 0.45f);
                     const float step_y = seg_h + seg_gap;
                     const float max_bar_h = draw_h * max_h_pct;
                     const int max_segs = std::max(1, static_cast<int>(max_bar_h / step_y));
 
                     for (int bi = 0; bi < actual_n; ++bi) {
-                        float t_x = actual_n > 1 ? static_cast<float>(bi) / (actual_n - 1) : 0.0f;
+                        float t_x = actual_n > 1 ? static_cast<float>(bi) / static_cast<float>(actual_n - 1) : 0.0f;
                         float val = std::clamp(viz_draw_bars_[static_cast<size_t>(bi)], 0.0f, 1.0f);
-                        float bx = r.x + margin + bi * (bar_w + gap);
-                        int lit_segs = static_cast<int>(std::round(val * static_cast<float>(max_segs)));
-                        for (int si = 0; si < lit_segs; ++si) {
-                            float t_y = max_segs > 1 ? static_cast<float>(si) / (max_segs - 1) : t_x;
-                            float sy = r.y + r.h - margin - (si + 1) * step_y + seg_gap;
-                            Gdiplus::SolidBrush sbrush(lerp_c(t_y));
-                            g.FillRectangle(&sbrush, bx, sy, bar_w, seg_h);
+                        float bx = left_x + static_cast<float>(bi) * (bar_w + gap);
+                        int cr = 0, cg = 0, cb = 0, ca = 0;
+                        lerp_rgba(t_x, cr, cg, cb, ca);
+
+                        int lit = static_cast<int>(std::round(val * static_cast<float>(max_segs)));
+                        for (int s = 0; s < lit; ++s) {
+                            float bright = 0.72f + 0.28f * (static_cast<float>(s) / static_cast<float>(std::max(1, max_segs - 1)));
+                            float sy = bottom_y - static_cast<float>(s + 1) * step_y + seg_gap;
+                            Gdiplus::Color sc(
+                                clamp_byte(ca),
+                                clamp_byte(static_cast<int>(cr * bright + 25.0f)),
+                                clamp_byte(static_cast<int>(cg * bright + 25.0f)),
+                                clamp_byte(static_cast<int>(cb * bright + 25.0f)));
+                            Gdiplus::SolidBrush sbrush(sc);
+                            Gdiplus::GraphicsPath sp;
+                            add_rounded_rect(sp, bx, sy, bar_w, seg_h, 1.5f);
+                            g.FillPath(&sbrush, &sp);
                         }
-                        if (k.viz_show_peaks && static_cast<size_t>(bi) < viz_draw_peaks_.size() &&
-                            viz_draw_peaks_[static_cast<size_t>(bi)] > 0.02f) {
+                        if (k.viz_show_peaks && static_cast<size_t>(bi) < viz_draw_peaks_.size()) {
                             float pval = std::clamp(viz_draw_peaks_[static_cast<size_t>(bi)], 0.0f, 1.0f);
-                            int pseg = std::clamp(
-                                static_cast<int>(std::round(pval * static_cast<float>(max_segs))) - 1,
-                                0, max_segs - 1);
-                            float py = r.y + r.h - margin - (pseg + 1) * step_y + seg_gap;
-                            Gdiplus::SolidBrush pbrush(lerp_c(1.0f, 80));
-                            g.FillRectangle(&pbrush, bx, py, bar_w, seg_h);
+                            int pk_seg = std::min(max_segs, static_cast<int>(std::round(pval * static_cast<float>(max_segs))));
+                            if (pk_seg > lit && pk_seg > 0) {
+                                float py = bottom_y - static_cast<float>(pk_seg) * step_y + seg_gap;
+                                Gdiplus::Color pc(
+                                    clamp_byte(ca + 35),
+                                    clamp_byte(cr + 90),
+                                    clamp_byte(cg + 90),
+                                    clamp_byte(cb + 90));
+                                Gdiplus::SolidBrush pbrush(pc);
+                                Gdiplus::GraphicsPath pp;
+                                add_rounded_rect(pp, bx, py, bar_w, seg_h, 1.5f);
+                                g.FillPath(&pbrush, &pp);
+                            }
                         }
                     }
                 } else {
                     float cap_h = std::clamp(draw_h * 0.045f, 2.0f, 3.5f);
                     for (int bi = 0; bi < actual_n; ++bi) {
-                        float t = actual_n > 1 ? static_cast<float>(bi) / (actual_n - 1) : 0.0f;
+                        float t = actual_n > 1 ? static_cast<float>(bi) / static_cast<float>(actual_n - 1) : 0.0f;
                         float val = std::clamp(viz_draw_bars_[static_cast<size_t>(bi)], 0.0f, 1.0f);
-                        float bx = r.x + margin + bi * (bar_w + gap);
+                        float bx = left_x + static_cast<float>(bi) * (bar_w + gap);
                         float bh = draw_h * max_h_pct * val;
+                        int cr = 0, cg = 0, cb = 0, ca = 0;
+                        lerp_rgba(t, cr, cg, cb, ca);
+
                         if (bh > 0.5f) {
-                            float by = r.y + r.h - margin - bh;
-                            Gdiplus::SolidBrush bbrush(lerp_c(t));
+                            float by = bottom_y - bh;
+                            Gdiplus::Color c_top(
+                                clamp_byte(ca),
+                                clamp_byte(cr + 45),
+                                clamp_byte(cg + 45),
+                                clamp_byte(cb + 45));
+                            Gdiplus::Color c_bot(
+                                clamp_byte(std::max(20, static_cast<int>(ca * 0.55f))),
+                                clamp_byte(cr - 35),
+                                clamp_byte(cg - 35),
+                                clamp_byte(cb - 35));
+                            Gdiplus::LinearGradientBrush bbrush(
+                                Gdiplus::PointF(bx, by),
+                                Gdiplus::PointF(bx, by + bh),
+                                c_top,
+                                c_bot);
+                            bbrush.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
                             Gdiplus::GraphicsPath bp;
                             add_rounded_rect(bp, bx, by, bar_w, bh, std::min(bar_w * 0.5f, 3.0f));
                             g.FillPath(&bbrush, &bp);
                         }
                         if (k.viz_show_peaks && static_cast<size_t>(bi) < viz_draw_peaks_.size() &&
                             viz_draw_peaks_[static_cast<size_t>(bi)] > 0.02f) {
-                            float py = r.y + r.h - margin - draw_h * max_h_pct * std::clamp(viz_draw_peaks_[static_cast<size_t>(bi)], 0.0f, 1.0f) - cap_h;
-                            py = std::clamp(py, r.y + margin, r.y + r.h - margin - cap_h);
-                            Gdiplus::SolidBrush pbrush(lerp_c(t, 80));
-                            g.FillRectangle(&pbrush, bx, py, bar_w, cap_h);
+                            float py = bottom_y -
+                                       draw_h * max_h_pct * std::clamp(viz_draw_peaks_[static_cast<size_t>(bi)], 0.0f, 1.0f) -
+                                       cap_h;
+                            py = std::clamp(py, top_y, bottom_y - cap_h);
+                            Gdiplus::Color c_peak(
+                                clamp_byte(ca + 35),
+                                clamp_byte(cr + 95),
+                                clamp_byte(cg + 95),
+                                clamp_byte(cb + 95));
+                            Gdiplus::SolidBrush pbrush(c_peak);
+                            Gdiplus::GraphicsPath pp;
+                            add_rounded_rect(pp, bx, py, bar_w, cap_h, std::min(bar_w * 0.5f, 1.5f));
+                            g.FillPath(&pbrush, &pp);
                         }
                     }
                 }
@@ -697,8 +835,20 @@ void OverlayWindow::render() {
             g.DrawString(wlabel.c_str(), -1, title_font, label_rect, &fmt, &text_brush);
 
             if (k.show_counter || k.key_type != "normal") {
-                Gdiplus::Font* val_font = get_font(k.counter_size, k.font_bold);
+                int fit_size = std::max(4, k.counter_size);
+                Gdiplus::Font* val_font = get_font(fit_size, k.font_bold);
                 std::wstring wval = utf8_to_wide(val_str);
+                const float max_val_w = static_cast<float>(r.w) - 8.0f;
+                if (max_val_w > 0.0f && !wval.empty()) {
+                    Gdiplus::RectF bounds;
+                    const Gdiplus::PointF origin(0.0f, 0.0f);
+                    while (fit_size > 4) {
+                        g.MeasureString(wval.c_str(), static_cast<INT>(wval.size()), val_font, origin, &fmt, &bounds);
+                        if (bounds.Width <= max_val_w) break;
+                        --fit_size;
+                        val_font = get_font(fit_size, k.font_bold);
+                    }
+                }
                 Gdiplus::RectF val_rect(static_cast<float>(r.x + k.counter_offset_x),
                                         static_cast<float>(r.y + k.counter_offset_y),
                                         static_cast<float>(r.w),

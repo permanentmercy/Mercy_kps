@@ -15,6 +15,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cwchar>
 #include <unordered_map>
 
 #pragma comment(lib, "comdlg32.lib")
@@ -51,7 +52,12 @@ constexpr const wchar_t* kUiFontName = L"Segoe UI";
 
 constexpr int kTitleBarH = 44;
 constexpr int kSidebarW = 260;
-constexpr int kInspectorW = 300;
+constexpr int kInspectorW = 320;
+constexpr int kOuterPadX = 14;
+constexpr int kOuterPadTop = 12;
+constexpr int kOuterPadBottom = 14;
+constexpr int kPaneGap = 12;
+constexpr int kInspectorInset = 10;
 constexpr int kCanvasPadX = 28;
 constexpr int kCanvasPadY = 28;
 constexpr int kResizeBorder = 6;
@@ -187,65 +193,107 @@ void draw_text(Gdiplus::Graphics& g,
     }
 }
 
+void draw_settings_gear(Gdiplus::Graphics& g, const RECT& rc, Gdiplus::Color stroke) {
+    const float cx = (static_cast<float>(rc.left) + static_cast<float>(rc.right)) * 0.5f;
+    const float cy = (static_cast<float>(rc.top) + static_cast<float>(rc.bottom)) * 0.5f;
+    constexpr float kIconSize = 18.0f;
+    constexpr float kScale = kIconSize / 24.0f;
+    constexpr float kPi = 3.14159265358979323846f;
+
+    Gdiplus::Pen pen(stroke, 1.8f);
+    pen.SetStartCap(Gdiplus::LineCapRound);
+    pen.SetEndCap(Gdiplus::LineCapRound);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+
+    // Center circle r=3 in 24x24 viewBox
+    const float r_inner = 3.0f * kScale;
+    g.DrawEllipse(&pen, cx - r_inner, cy - r_inner, r_inner * 2.0f, r_inner * 2.0f);
+
+    // 8-tooth gear outer contour in 24x24 viewBox
+    Gdiplus::PointF pts[32];
+    const float r_root = 7.1f * kScale;
+    const float r_tip = 9.8f * kScale;
+    for (int i = 0; i < 8; ++i) {
+        const float a = static_cast<float>(i) * (kPi * 0.25f);
+        const float angles[4] = {a - 0.25f, a - 0.14f, a + 0.14f, a + 0.25f};
+        const float radii[4] = {r_root, r_tip, r_tip, r_root};
+        for (int j = 0; j < 4; ++j) {
+            pts[i * 4 + j] = Gdiplus::PointF(
+                cx + std::cos(angles[j]) * radii[j],
+                cy + std::sin(angles[j]) * radii[j]);
+        }
+    }
+    Gdiplus::GraphicsPath path;
+    path.AddPolygon(pts, 32);
+    g.DrawPath(&pen, &path);
+}
+
 void draw_checkbox_row(Gdiplus::Graphics& g, EditorFontCache* font_cache, const RECT& row,
                        const std::wstring& label, bool checked, bool hovered) {
-    if (hovered) {
-        fill_round_rect(g, row, 5.0f, gdip(kBgHover));
-    }
-    const int cy = (row.top + row.bottom) / 2;
-    RECT box{row.left + 4, cy - 8, row.left + 20, cy + 8};
+    const int cy = (static_cast<int>(row.top) + static_cast<int>(row.bottom)) / 2;
+    RECT box{row.left, cy - 8, row.left + 17, cy + 9};
     if (checked) {
-        fill_round_rect(g, box, 4.0f, gdip(kAccent));
-        Gdiplus::Pen pen(gdip(kAccentFg), 1.8f);
+        fill_round_rect(g, box, 5.0f, gdip(kAccent));
+        Gdiplus::Pen pen(gdip(kAccentFg), 1.6f);
         pen.SetStartCap(Gdiplus::LineCapRound);
         pen.SetEndCap(Gdiplus::LineCapRound);
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         Gdiplus::PointF pts[3] = {
-            {box.left + 3.5f, box.top + 8.5f},
-            {box.left + 6.8f, box.top + 11.8f},
-            {box.left + 12.5f, box.top + 4.5f},
+            {static_cast<float>(box.left) + 3.8f, static_cast<float>(box.top) + 8.8f},
+            {static_cast<float>(box.left) + 7.2f, static_cast<float>(box.top) + 12.2f},
+            {static_cast<float>(box.left) + 13.2f, static_cast<float>(box.top) + 4.8f},
         };
         g.DrawLines(&pen, pts, 3);
     } else {
-        fill_round_rect(g, box, 4.0f, gdip(kBgControl));
-        stroke_round_rect(g, box, 4.0f, gdip(hovered ? kBorderHover : kBorderStrong));
+        fill_round_rect(g, box, 5.0f, gdip(kBgBase));
+        stroke_round_rect(g, box, 5.0f, gdip(hovered ? kTextMuted : kBorderStrong));
     }
-    RECT txt{box.right + 9, row.top, row.right - 4, row.bottom};
-    draw_text(g, font_cache, label, txt, 12.5f, false, gdip(kTextPrimary));
+    RECT txt{box.right + 9, row.top, row.right, row.bottom};
+    draw_text(g, font_cache, label, txt, 13.0f, false, gdip(kTextSecondary));
 }
 
 void draw_slider_row(Gdiplus::Graphics& g, EditorFontCache* font_cache, const RECT& area,
                      const std::wstring& label, int value, int min_v, int max_v, bool hovered, bool active) {
-    RECT lbl_rc{area.left + 2, area.top, area.right - 44, area.top + 18};
-    RECT val_rc{area.right - 44, area.top, area.right - 2, area.top + 18};
-    draw_text(g, font_cache, label, lbl_rc, 11.5f, false, gdip(kTextMuted));
-    draw_text(g, font_cache, std::to_wstring(value), val_rc, 11.5f, true, gdip(kTextSecondary), Gdiplus::StringAlignmentFar);
+    RECT lbl_rc{area.left, area.top, area.right - 44, area.top + 18};
+    RECT val_rc{area.right - 44, area.top, area.right, area.top + 18};
+    draw_text(g, font_cache, label, lbl_rc, 12.0f, false, gdip(kTextMuted));
+    draw_text(g, font_cache, std::to_wstring(value), val_rc, 12.0f, true, gdip(kTextPrimary), Gdiplus::StringAlignmentFar);
 
-    const int track_y = area.top + 27;
-    RECT track{area.left + 6, track_y - 2, area.right - 6, track_y + 2};
-    fill_round_rect(g, track, 2.0f, gdip(kBgControl));
-    stroke_round_rect(g, track, 2.0f, gdip(kBorderDefault));
+    const int track_y = static_cast<int>(area.top) + 28;
+    RECT track{area.left + 8, track_y - 2, area.right - 8, track_y + 2};
+    fill_round_rect(g, track, 2.0f, gdip(kBorderDefault));
 
     float t = (max_v > min_v)
                   ? std::clamp(static_cast<float>(value - min_v) / static_cast<float>(max_v - min_v), 0.0f, 1.0f)
                   : 0.0f;
-    int thumb_x = track.left + static_cast<int>(std::lround(t * (track.right - track.left)));
-    RECT fill_rc{track.left, track.top, std::max<LONG>(track.left + 2, static_cast<LONG>(thumb_x)), track.bottom};
-    fill_round_rect(g, fill_rc, 2.0f, gdip(kAccent));
+    const int track_w = std::max(0, static_cast<int>(track.right - track.left));
+    const int thumb_x = static_cast<int>(track.left) + static_cast<int>(std::lround(t * static_cast<float>(track_w)));
+    if (thumb_x > static_cast<int>(track.left)) {
+        RECT fill_rc{track.left, track.top, static_cast<LONG>(thumb_x), track.bottom};
+        fill_round_rect(g, fill_rc, 2.0f, gdip(kAccent));
+    }
 
-    const float r = (active || hovered) ? 6.5f : 5.5f;
+    const float fx = static_cast<float>(thumb_x);
+    const float fy = static_cast<float>(track_y);
+    if (hovered || active) {
+        constexpr float kHaloR = 11.0f;
+        Gdiplus::SolidBrush halo_br(Gdiplus::Color(36, 250, 250, 250));
+        g.FillEllipse(&halo_br, fx - kHaloR, fy - kHaloR, kHaloR * 2.0f, kHaloR * 2.0f);
+    }
+
+    constexpr float kThumbR = 7.0f;
     Gdiplus::SolidBrush thumb_br(gdip(kAccent));
-    g.FillEllipse(&thumb_br, thumb_x - r, track_y - r, r * 2.0f, r * 2.0f);
-    Gdiplus::Pen thumb_pen(gdip(kBgBase), 1.5f);
-    g.DrawEllipse(&thumb_pen, thumb_x - r, track_y - r, r * 2.0f, r * 2.0f);
+    g.FillEllipse(&thumb_br, fx - kThumbR, fy - kThumbR, kThumbR * 2.0f, kThumbR * 2.0f);
+    Gdiplus::Pen thumb_pen(gdip(kBgBase), 1.2f);
+    g.DrawEllipse(&thumb_pen, fx - kThumbR, fy - kThumbR, kThumbR * 2.0f, kThumbR * 2.0f);
 }
 
 void draw_checkerboard(Gdiplus::Graphics& g, const RECT& rc, int cell = 5) {
-    Gdiplus::SolidBrush c1(Gdiplus::Color(255, 42, 42, 48));
-    Gdiplus::SolidBrush c2(Gdiplus::Color(255, 28, 28, 32));
-    for (int y = rc.top; y < rc.bottom; y += cell) {
-        for (int x = rc.left; x < rc.right; x += cell) {
-            bool even = (((x - rc.left) / cell) + ((y - rc.top) / cell)) % 2 == 0;
+    Gdiplus::SolidBrush c1(gdip(kCheckerLight));
+    Gdiplus::SolidBrush c2(gdip(kCheckerDark));
+    for (int y = static_cast<int>(rc.top); y < static_cast<int>(rc.bottom); y += cell) {
+        for (int x = static_cast<int>(rc.left); x < static_cast<int>(rc.right); x += cell) {
+            bool even = (((x - static_cast<int>(rc.left)) / cell) + ((y - static_cast<int>(rc.top)) / cell)) % 2 == 0;
             int w = std::min(cell, static_cast<int>(rc.right) - x);
             int h = std::min(cell, static_cast<int>(rc.bottom) - y);
             g.FillRectangle(even ? &c1 : &c2, x, y, w, h);
@@ -314,18 +362,19 @@ void draw_visualizer_preview(Gdiplus::Graphics& g, const KeyItem& key, const REC
     }
 }
 
-void draw_close_x(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool pressed) {
+void draw_close_x(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool pressed, float radius = 0.0f) {
     if (pressed) {
-        fill_round_rect(g, rc, 0.0f, gdip(kClosePressed));
+        fill_round_rect(g, rc, radius, gdip(kClosePressed));
     } else if (hovered) {
-        fill_round_rect(g, rc, 0.0f, gdip(kCloseHover));
+        fill_round_rect(g, rc, radius, gdip(kCloseHover));
     }
-    const float cx = (rc.left + rc.right) * 0.5f;
-    const float cy = (rc.top + rc.bottom) * 0.5f;
+    const float cx = (static_cast<float>(rc.left) + static_cast<float>(rc.right)) * 0.5f;
+    const float cy = (static_cast<float>(rc.top) + static_cast<float>(rc.bottom)) * 0.5f;
     const float half = 4.5f;
-    Gdiplus::Pen pen(gdip((hovered || pressed) ? kTextPrimary : kTextMuted), 1.4f);
+    Gdiplus::Pen pen(gdip(kTextPrimary), 1.5f);
     pen.SetStartCap(Gdiplus::LineCapRound);
     pen.SetEndCap(Gdiplus::LineCapRound);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
     g.DrawLine(&pen, cx - half, cy - half, cx + half, cy + half);
     g.DrawLine(&pen, cx + half, cy - half, cx - half, cy + half);
 }
@@ -381,7 +430,7 @@ bool EditorWindow::create(HINSTANCE hInstance) {
     edit_font_ = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, kUiFontName);
-    edit_bg_brush_ = CreateSolidBrush(kBgControl);
+    edit_bg_brush_ = CreateSolidBrush(kBgBase);
 
     edit_label_ = CreateWindowExW(
         0, L"EDIT", L"",
@@ -514,6 +563,7 @@ int EditorWindow::hit_test_control(int x, int y) const {
 
 int EditorWindow::hit_test_canvas_key(int x, int y) const {
     if (!pt_in_rect(x, y, rc_canvas_)) return -1;
+    if (is_inspector_visible() && pt_in_rect(x, y, rc_inspector_)) return -1;
     for (int i = static_cast<int>(cfg_.keys.size()) - 1; i >= 0; --i) {
         RECT r = key_canvas_rect(cfg_.keys[static_cast<size_t>(i)]);
         if (pt_in_rect(x, y, r)) return i;
@@ -528,12 +578,26 @@ void EditorWindow::recompute_layout() {
     client_w_ = std::max(1, static_cast<int>(rc.right - rc.left));
     client_h_ = std::max(1, static_cast<int>(rc.bottom - rc.top));
 
-    const bool show_insp = inspector_open_ && !selected_indices_.empty();
+    const bool show_insp = is_inspector_visible();
+    const int body_top = kTitleBarH + kOuterPadTop;
+    const int body_bottom = std::max(body_top + 1, client_h_ - kOuterPadBottom);
+    const int sb_right = kOuterPadX + kSidebarW;
+    const int cv_left = sb_right + kPaneGap;
+    const int cv_right = std::max(cv_left + 1, client_w_ - kOuterPadX);
+
     rc_titlebar_ = {0, 0, client_w_, kTitleBarH};
-    rc_sidebar_ = {0, kTitleBarH, kSidebarW, client_h_};
-    rc_inspector_ = show_insp ? RECT{client_w_ - kInspectorW, kTitleBarH, client_w_, client_h_}
-                              : RECT{client_w_, kTitleBarH, client_w_, client_h_};
-    rc_canvas_ = {kSidebarW, kTitleBarH, rc_inspector_.left, client_h_};
+    rc_sidebar_ = {kOuterPadX, body_top, sb_right, body_bottom};
+    rc_canvas_ = {cv_left, body_top, cv_right, body_bottom};
+
+    if (show_insp) {
+        const int insp_right = std::max(cv_left + 1, cv_right - kInspectorInset);
+        const int insp_left = std::max(cv_left + kInspectorInset, insp_right - kInspectorW);
+        const int insp_top = body_top + kInspectorInset;
+        const int insp_bottom = std::max(insp_top + 1, body_bottom - kInspectorInset);
+        rc_inspector_ = {insp_left, insp_top, insp_right, insp_bottom};
+    } else {
+        rc_inspector_ = {cv_right, body_top, cv_right, body_bottom};
+    }
 
     controls_.clear();
     auto add_ctrl = [&](int id, RECT r) { controls_.push_back({id, r, r}); };
@@ -544,114 +608,125 @@ void EditorWindow::recompute_layout() {
         }
     };
 
-    // Titlebar controls
-    add_ctrl(kCtrlSettings, {10, 7, 40, 37});
-    add_ctrl(kCtrlProfilePill, {136, 9, 252, 35});
+    // Titlebar controls (44px tall)
+    add_ctrl(kCtrlSettings, {0, 0, 48, kTitleBarH});
+    add_ctrl(kCtrlProfilePill, {136, 10, 260, 34});
 
-    const int close_l = client_w_ - 44;
-    const int max_l = close_l - 40;
-    const int min_l = max_l - 40;
+    const int close_l = client_w_ - 46;
+    const int max_l = close_l - 46;
+    const int min_l = max_l - 46;
     const int ov_r = min_l - 12;
     const int ov_l = ov_r - 112;
-    add_ctrl(kCtrlOverlayToggle, {ov_l, 9, ov_r, 35});
+    add_ctrl(kCtrlOverlayToggle, {ov_l, 10, ov_r, 34});
     add_ctrl(kCtrlMin, {min_l, 0, max_l, kTitleBarH});
     add_ctrl(kCtrlMax, {max_l, 0, close_l, kTitleBarH});
     add_ctrl(kCtrlClose, {close_l, 0, client_w_, kTitleBarH});
 
     // Clamp sidebar scroll BEFORE populating sidebar controls
-    sidebar_content_h_ = 12 + (44 + 10) + (178 + 10) + (168 + 12) + 44 + 46;
-    const int sb_view = std::max(1, client_h_ - kTitleBarH);
+    // Card 1 (46) + 12 + Card 2 (184) + 12 + Card 3 (176) + 12 + AddKey (38) + 10 + Profiles (36) + 4
+    sidebar_content_h_ = (46 + 12) + (184 + 12) + (176 + 12) + (38 + 10) + 36 + 4;
+    const int sb_view = std::max(1, static_cast<int>(rc_sidebar_.bottom - rc_sidebar_.top));
     sidebar_scroll_ = std::clamp(sidebar_scroll_, 0, std::max(0, sidebar_content_h_ - sb_view));
 
     // Sidebar controls (scrollable, clipped to rc_sidebar_)
-    int sy = kTitleBarH + 12 - sidebar_scroll_;
-    const int sx = 12;
-    const int sw = kSidebarW - 24;
+    int sy = static_cast<int>(rc_sidebar_.top) - sidebar_scroll_;
+    const int sx = static_cast<int>(rc_sidebar_.left);
+    const int sw = static_cast<int>(rc_sidebar_.right - rc_sidebar_.left);
 
-    // General card (h=44)
-    add_clipped_ctrl(kCtrlListener, {sx + 8, sy + 8, sx + sw - 8, sy + 36}, rc_sidebar_);
-    sy += 44 + 10;
+    // General card (h=46)
+    add_clipped_ctrl(kCtrlListener, {sx + 12, sy + 9, sx + sw - 12, sy + 37}, rc_sidebar_);
+    sy += 46 + 12;
 
-    // Rain card (h=178)
-    add_clipped_ctrl(kCtrlRainEnable, {sx + 8, sy + 8, sx + sw - 8, sy + 36}, rc_sidebar_);
-    add_clipped_ctrl(kCtrlRainSpeed, {sx + 8, sy + 42, sx + sw - 8, sy + 82}, rc_sidebar_);
-    add_clipped_ctrl(kCtrlRainFade, {sx + 8, sy + 86, sx + sw - 8, sy + 114}, rc_sidebar_);
-    const int seg_w = (sw - 22) / 2;
-    add_clipped_ctrl(kCtrlRainUp, {sx + 8, sy + 140, sx + 8 + seg_w, sy + 168}, rc_sidebar_);
-    add_clipped_ctrl(kCtrlRainDown, {sx + 8 + seg_w + 6, sy + 140, sx + sw - 8, sy + 168}, rc_sidebar_);
-    sy += 178 + 10;
+    // Rain card (h=184)
+    add_clipped_ctrl(kCtrlRainEnable, {sx + 12, sy + 10, sx + sw - 12, sy + 38}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlRainSpeed, {sx + 12, sy + 44, sx + sw - 12, sy + 86}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlRainFade, {sx + 12, sy + 90, sx + sw - 12, sy + 118}, rc_sidebar_);
+    const int seg_w = (sw - 30) / 2;
+    add_clipped_ctrl(kCtrlRainUp, {sx + 12, sy + 144, sx + 12 + seg_w, sy + 172}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlRainDown, {sx + 12 + seg_w + 6, sy + 144, sx + sw - 12, sy + 172}, rc_sidebar_);
+    sy += 184 + 12;
 
-    // Display card (h=168)
-    add_clipped_ctrl(kCtrlShowGrid, {sx + 8, sy + 8, sx + sw - 8, sy + 36}, rc_sidebar_);
-    add_clipped_ctrl(kCtrlClickThrough, {sx + 8, sy + 38, sx + sw - 8, sy + 66}, rc_sidebar_);
-    add_clipped_ctrl(kCtrlGridSize, {sx + 8, sy + 72, sx + sw - 8, sy + 112}, rc_sidebar_);
-    add_clipped_ctrl(kCtrlKeySpacing, {sx + 8, sy + 118, sx + sw - 8, sy + 158}, rc_sidebar_);
-    sy += 168 + 12;
+    // Display card (h=176)
+    add_clipped_ctrl(kCtrlShowGrid, {sx + 12, sy + 10, sx + sw - 12, sy + 38}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlClickThrough, {sx + 12, sy + 42, sx + sw - 12, sy + 70}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlGridSize, {sx + 12, sy + 76, sx + sw - 12, sy + 118}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlKeySpacing, {sx + 12, sy + 124, sx + sw - 12, sy + 166}, rc_sidebar_);
+    sy += 176 + 12;
 
     // Action buttons
-    add_clipped_ctrl(kCtrlAddKey, {sx, sy, sx + sw, sy + 36}, rc_sidebar_);
-    sy += 44;
-    add_clipped_ctrl(kCtrlProfiles, {sx, sy, sx + sw, sy + 34}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlAddKey, {sx, sy, sx + sw, sy + 38}, rc_sidebar_);
+    sy += 38 + 10;
+    add_clipped_ctrl(kCtrlProfiles, {sx, sy, sx + sw, sy + 36}, rc_sidebar_);
 
-    // Inspector controls (scrollable)
+    // Inspector controls (floating card, scrollable body)
     if (show_insp) {
         const KeyItem* pk = primary_selected_key();
-        const int ix = rc_inspector_.left + 14;
-        const int iw = kInspectorW - 28;
-        add_ctrl(kCtrlInspClose, {rc_inspector_.right - 36, kTitleBarH + 8, rc_inspector_.right - 10, kTitleBarH + 34});
+        const int ix = static_cast<int>(rc_inspector_.left) + 14;
+        const int iw = std::max(1, static_cast<int>(rc_inspector_.right - rc_inspector_.left) - 28);
+        const int insp_hdr_bottom = static_cast<int>(rc_inspector_.top) + 42;
+
+        add_ctrl(kCtrlInspClose, {
+            rc_inspector_.right - 36,
+            rc_inspector_.top + 7,
+            rc_inspector_.right - 8,
+            rc_inspector_.top + 35,
+        });
 
         const bool show_code = pk && pk->key_type == "normal" && selected_indices_.size() == 1;
         const bool show_viz = pk && pk->key_type == "kps_visualizer";
 
         // Clamp inspector scroll BEFORE populating inspector controls and positioning edit boxes
-        inspector_content_h_ = 4 + 54 + (show_code ? 54 : 0) + 94 + 224 + 76 + (show_viz ? 148 : 0) + 48;
-        const int insp_view = std::max(1, client_h_ - (kTitleBarH + 42));
+        inspector_content_h_ = 10 + 58 + (show_code ? 58 : 0) + 196 + 226 + 78 + (show_viz ? 154 : 0) + 48;
+        const int insp_view = std::max(1, static_cast<int>(rc_inspector_.bottom) - insp_hdr_bottom);
         inspector_scroll_ = std::clamp(inspector_scroll_, 0, std::max(0, inspector_content_h_ - insp_view));
 
-        const RECT insp_clip{rc_inspector_.left, kTitleBarH + 42, rc_inspector_.right, client_h_};
-        int iy = kTitleBarH + 46 - inspector_scroll_;
+        const RECT insp_clip{rc_inspector_.left + 1, insp_hdr_bottom, rc_inspector_.right - 1, rc_inspector_.bottom - 1};
+        int iy = insp_hdr_bottom + 10 - inspector_scroll_;
 
-        // Label edit box space (48px)
-        RECT rc_lbl_edit{ix, iy + 20, ix + iw, iy + 46};
-        iy += 54;
+        // Label edit box space (58px)
+        RECT rc_lbl_edit{ix, iy + 20, ix + iw, iy + 50};
+        iy += 58;
 
         // KeyCode edit box space (only for single-selected normal keys)
         RECT rc_code_edit{};
         if (show_code) {
-            rc_code_edit = {ix, iy + 20, ix + iw, iy + 46};
-            iy += 54;
+            rc_code_edit = {ix, iy + 20, ix + iw, iy + 50};
+            iy += 58;
         }
 
-        // Color swatches (5 in a 3+2 grid)
-        const int sw_gap = 6;
-        const int sw_w = (iw - sw_gap * 2) / 3;
-        const int sw_h = 38;
-        add_clipped_ctrl(kCtrlColorBg, {ix, iy, ix + sw_w, iy + sw_h}, insp_clip);
-        add_clipped_ctrl(kCtrlColorPressed, {ix + sw_w + sw_gap, iy, ix + sw_w * 2 + sw_gap, iy + sw_h}, insp_clip);
-        add_clipped_ctrl(kCtrlColorRain, {ix + (sw_w + sw_gap) * 2, iy, ix + iw, iy + sw_h}, insp_clip);
-        iy += sw_h + sw_gap;
-        const int sw_w2 = (iw - sw_gap) / 2;
-        add_clipped_ctrl(kCtrlColorBorder, {ix, iy, ix + sw_w2, iy + sw_h}, insp_clip);
-        add_clipped_ctrl(kCtrlColorText, {ix + sw_w2 + sw_gap, iy, ix + iw, iy + sw_h}, insp_clip);
-        iy += sw_h + 12;
+        // Color swatches: 5 full-width 30px-tall rows (label on left, ColorButton on right)
+        constexpr int kSwatchLblW = 86;
+        constexpr int kSwatchRowH = 30;
+        constexpr int kSwatchGap = 8;
+        const int btn_x = ix + kSwatchLblW;
+        add_clipped_ctrl(kCtrlColorBg, {btn_x, iy, ix + iw, iy + kSwatchRowH}, insp_clip);
+        iy += kSwatchRowH + kSwatchGap;
+        add_clipped_ctrl(kCtrlColorPressed, {btn_x, iy, ix + iw, iy + kSwatchRowH}, insp_clip);
+        iy += kSwatchRowH + kSwatchGap;
+        add_clipped_ctrl(kCtrlColorRain, {btn_x, iy, ix + iw, iy + kSwatchRowH}, insp_clip);
+        iy += kSwatchRowH + kSwatchGap;
+        add_clipped_ctrl(kCtrlColorBorder, {btn_x, iy, ix + iw, iy + kSwatchRowH}, insp_clip);
+        iy += kSwatchRowH + kSwatchGap;
+        add_clipped_ctrl(kCtrlColorText, {btn_x, iy, ix + iw, iy + kSwatchRowH}, insp_clip);
+        iy += kSwatchRowH + kSwatchGap + 6;
 
         // Sliders
-        add_clipped_ctrl(kCtrlKeyWidth, {ix, iy, ix + iw, iy + 40}, insp_clip);
+        add_clipped_ctrl(kCtrlKeyWidth, {ix, iy, ix + iw, iy + 42}, insp_clip);
         iy += 44;
-        add_clipped_ctrl(kCtrlKeyHeight, {ix, iy, ix + iw, iy + 40}, insp_clip);
+        add_clipped_ctrl(kCtrlKeyHeight, {ix, iy, ix + iw, iy + 42}, insp_clip);
         iy += 44;
-        add_clipped_ctrl(kCtrlBorderWidth, {ix, iy, ix + iw, iy + 40}, insp_clip);
+        add_clipped_ctrl(kCtrlBorderWidth, {ix, iy, ix + iw, iy + 42}, insp_clip);
         iy += 44;
-        add_clipped_ctrl(kCtrlCornerRadius, {ix, iy, ix + iw, iy + 40}, insp_clip);
+        add_clipped_ctrl(kCtrlCornerRadius, {ix, iy, ix + iw, iy + 42}, insp_clip);
         iy += 44;
-        add_clipped_ctrl(kCtrlFontSize, {ix, iy, ix + iw, iy + 40}, insp_clip);
-        iy += 48;
+        add_clipped_ctrl(kCtrlFontSize, {ix, iy, ix + iw, iy + 42}, insp_clip);
+        iy += 50;
 
         // Counter checkbox & reset button
         add_clipped_ctrl(kCtrlShowCounter, {ix, iy, ix + iw, iy + 28}, insp_clip);
         iy += 34;
         add_clipped_ctrl(kCtrlResetCounter, {ix, iy, ix + iw, iy + 32}, insp_clip);
-        iy += 42;
+        iy += 44;
 
         // Visualizer section
         if (show_viz) {
@@ -659,29 +734,30 @@ void EditorWindow::recompute_layout() {
             const int half_w = (iw - 6) / 2;
             add_clipped_ctrl(kCtrlVizAudio, {ix, iy, ix + half_w, iy + 28}, insp_clip);
             add_clipped_ctrl(kCtrlVizKps, {ix + half_w + 6, iy, ix + iw, iy + 28}, insp_clip);
-            iy += 36;
+            iy += 38;
 
             iy += 20;  // style label
             const int third_w = (iw - 12) / 3;
             add_clipped_ctrl(kCtrlVizBars, {ix, iy, ix + third_w, iy + 28}, insp_clip);
             add_clipped_ctrl(kCtrlVizWave, {ix + third_w + 6, iy, ix + third_w * 2 + 6, iy + 28}, insp_clip);
             add_clipped_ctrl(kCtrlVizLed, {ix + (third_w + 6) * 2, iy, ix + iw, iy + 28}, insp_clip);
-            iy += 36;
+            iy += 38;
 
             add_clipped_ctrl(kCtrlVizMirror, {ix, iy, ix + iw, iy + 28}, insp_clip);
-            iy += 36;
+            iy += 38;
         }
 
         // Delete button
         add_clipped_ctrl(kCtrlDeleteKey, {ix, iy, ix + iw, iy + 34}, insp_clip);
 
         // Position Win32 EDIT controls if within visible inspector viewport
-        const int clip_top = kTitleBarH + 42;
         if (edit_label_) {
-            if (rc_lbl_edit.top >= clip_top && rc_lbl_edit.bottom <= client_h_) {
-                MoveWindow(edit_label_, rc_lbl_edit.left + 6, rc_lbl_edit.top + 4,
-                           (rc_lbl_edit.right - rc_lbl_edit.left) - 12,
-                           (rc_lbl_edit.bottom - rc_lbl_edit.top) - 8, TRUE);
+            if (rc_lbl_edit.top >= insp_hdr_bottom + 2 && rc_lbl_edit.bottom <= rc_inspector_.bottom - 8) {
+                MoveWindow(edit_label_,
+                           static_cast<int>(rc_lbl_edit.left) + 8,
+                           static_cast<int>(rc_lbl_edit.top) + 6,
+                           std::max(1, static_cast<int>(rc_lbl_edit.right - rc_lbl_edit.left) - 16),
+                           std::max(1, static_cast<int>(rc_lbl_edit.bottom - rc_lbl_edit.top) - 12), TRUE);
                 ShowWindow(edit_label_, SW_SHOW);
             } else {
                 ShowWindow(edit_label_, SW_HIDE);
@@ -689,10 +765,12 @@ void EditorWindow::recompute_layout() {
         }
         if (edit_keycode_) {
             EnableWindow(edit_keycode_, show_code ? TRUE : FALSE);
-            if (show_code && rc_code_edit.top >= clip_top && rc_code_edit.bottom <= client_h_) {
-                MoveWindow(edit_keycode_, rc_code_edit.left + 6, rc_code_edit.top + 4,
-                           (rc_code_edit.right - rc_code_edit.left) - 12,
-                           (rc_code_edit.bottom - rc_code_edit.top) - 8, TRUE);
+            if (show_code && rc_code_edit.top >= insp_hdr_bottom + 2 && rc_code_edit.bottom <= rc_inspector_.bottom - 8) {
+                MoveWindow(edit_keycode_,
+                           static_cast<int>(rc_code_edit.left) + 8,
+                           static_cast<int>(rc_code_edit.top) + 6,
+                           std::max(1, static_cast<int>(rc_code_edit.right - rc_code_edit.left) - 16),
+                           std::max(1, static_cast<int>(rc_code_edit.bottom - rc_code_edit.top) - 12), TRUE);
                 ShowWindow(edit_keycode_, SW_SHOW);
             } else {
                 ShowWindow(edit_keycode_, SW_HIDE);
@@ -1005,8 +1083,8 @@ bool EditorWindow::open_color_picker(ColorField field) {
 }
 
 void EditorWindow::update_slider_from_x(SliderId slider, int x) {
-    int left = active_slider_track_.left + 6;
-    int right = active_slider_track_.right - 6;
+    int left = static_cast<int>(active_slider_track_.left) + 8;
+    int right = static_cast<int>(active_slider_track_.right) - 8;
     float t = (right > left) ? std::clamp(static_cast<float>(x - left) / static_cast<float>(right - left), 0.0f, 1.0f) : 0.0f;
     auto map_i = [&](int lo, int hi) { return lo + static_cast<int>(std::lround(t * (hi - lo))); };
 
@@ -1276,81 +1354,111 @@ void EditorWindow::paint_titlebar(void* g_ptr) {
         return {};
     };
 
-    // Settings gear button
+    // Settings gear button (48x44, 0px radius, crisp vector Lucide gear)
     RECT rc_set = find_rc(kCtrlSettings);
-    if (hover_ctrl_ == kCtrlSettings) fill_round_rect(g, rc_set, 6.0f, gdip(kBgHover));
-    draw_text(g, font_cache_.get(), L"\u2699", rc_set, 16.0f, false,
-              gdip(hover_ctrl_ == kCtrlSettings ? kTextPrimary : kTextMuted),
-              Gdiplus::StringAlignmentCenter);
+    const bool set_pressed = (pressed_ctrl_ == kCtrlSettings);
+    const bool set_hovered = (hover_ctrl_ == kCtrlSettings);
+    if (set_pressed) {
+        fill_round_rect(g, rc_set, 0.0f, gdip(kBgElevated));
+    } else if (set_hovered) {
+        fill_round_rect(g, rc_set, 0.0f, gdip(kBgHover));
+    }
+    const COLORREF gear_col = set_pressed ? kTextSoft : (set_hovered ? kTextPrimary : kTextMuted);
+    draw_settings_gear(g, rc_set, gdip(gear_col));
 
     // Brand title
-    RECT rc_brand{48, 0, 132, kTitleBarH};
-    draw_text(g, font_cache_.get(), L"MercyKPS", rc_brand, 14.0f, true, gdip(kTextPrimary));
+    RECT rc_brand{54, 0, 134, kTitleBarH};
+    draw_text(g, font_cache_.get(), L"MercyKPS", rc_brand, 13.0f, true, gdip(kTextPrimary));
 
-    // Profile pill
+    // Profile pill (24px tall, 12px radius)
     RECT rc_prof = find_rc(kCtrlProfilePill);
-    fill_round_rect(g, rc_prof, 13.0f, gdip(hover_ctrl_ == kCtrlProfilePill ? kBgHover : kBgControl));
-    stroke_round_rect(g, rc_prof, 13.0f, gdip(hover_ctrl_ == kCtrlProfilePill ? kBorderHover : kBorderDefault));
+    const bool prof_hovered = (hover_ctrl_ == kCtrlProfilePill);
+    fill_round_rect(g, rc_prof, 12.0f, gdip(prof_hovered ? kBgHover : kBgElevated));
+    stroke_round_rect(g, rc_prof, 12.0f, gdip(kBorderDefault));
     std::wstring stem = std::filesystem::path(I18n::utf8_to_wide(cfg_.last_profile)).stem().wstring();
     if (stem.empty()) stem = L"default";
+    std::wstring prof_label = L"\u25CF " + stem;
     RECT rc_prof_txt{rc_prof.left + 10, rc_prof.top, rc_prof.right - 10, rc_prof.bottom};
-    draw_text(g, font_cache_.get(), stem, rc_prof_txt, 11.5f, false, gdip(kTextSecondary), Gdiplus::StringAlignmentCenter);
+    draw_text(g, font_cache_.get(), prof_label, rc_prof_txt, 12.0f, false,
+              gdip(prof_hovered ? kTextPrimary : kTextSoft), Gdiplus::StringAlignmentCenter);
 
-    // Overlay Show/Hide pill
+    // Overlay Show/Hide pill (24px tall, 12px radius)
     RECT rc_ov = find_rc(kCtrlOverlayToggle);
     const bool ov_on = overlay_.is_visible();
-    fill_round_rect(g, rc_ov, 13.0f, gdip(ov_on ? kAccent : (hover_ctrl_ == kCtrlOverlayToggle ? kBgHover : kBgControl)));
-    if (!ov_on) stroke_round_rect(g, rc_ov, 13.0f, gdip(hover_ctrl_ == kCtrlOverlayToggle ? kBorderHover : kBorderDefault));
-    draw_text(g, font_cache_.get(), I18n::w(ov_on ? "overlay_on" : "overlay_off"), rc_ov, 11.5f, ov_on,
-              gdip(ov_on ? kAccentFg : kTextMuted), Gdiplus::StringAlignmentCenter);
+    const bool ov_hovered = (hover_ctrl_ == kCtrlOverlayToggle);
+    const bool ov_pressed = (pressed_ctrl_ == kCtrlOverlayToggle);
+    if (ov_on) {
+        const COLORREF ov_bg = ov_pressed ? kAccentPressed : (ov_hovered ? kAccentHover : kAccent);
+        fill_round_rect(g, rc_ov, 12.0f, gdip(ov_bg));
+        draw_text(g, font_cache_.get(), I18n::w("overlay_on"), rc_ov, 12.0f, true,
+                  gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+    } else {
+        const COLORREF ov_bg = ov_hovered ? kBgHover : kBgElevated;
+        fill_round_rect(g, rc_ov, 12.0f, gdip(ov_bg));
+        stroke_round_rect(g, rc_ov, 12.0f, gdip(kBorderDefault));
+        draw_text(g, font_cache_.get(), I18n::w("overlay_off"), rc_ov, 12.0f, false,
+                  gdip(ov_hovered ? kTextPrimary : kTextSoft), Gdiplus::StringAlignmentCenter);
+    }
+
+    // Window control buttons (46x44, 0px radius, #FAFAFA 1.5px stroke even at rest)
+    Gdiplus::Pen win_pen(gdip(kTextPrimary), 1.5f);
+    win_pen.SetStartCap(Gdiplus::LineCapRound);
+    win_pen.SetEndCap(Gdiplus::LineCapRound);
+    win_pen.SetLineJoin(Gdiplus::LineJoinRound);
 
     // Min button
     RECT rc_min = find_rc(kCtrlMin);
-    if (hover_ctrl_ == kCtrlMin) {
-        Gdiplus::SolidBrush hbr(gdip(kBgHover));
-        g.FillRectangle(&hbr, static_cast<int>(rc_min.left), static_cast<int>(rc_min.top),
-                        static_cast<int>(rc_min.right - rc_min.left), static_cast<int>(rc_min.bottom - rc_min.top));
+    if (pressed_ctrl_ == kCtrlMin) {
+        fill_round_rect(g, rc_min, 0.0f, gdip(kBgElevated));
+    } else if (hover_ctrl_ == kCtrlMin) {
+        fill_round_rect(g, rc_min, 0.0f, gdip(kBgHover));
     }
     {
-        float cx = (rc_min.left + rc_min.right) * 0.5f;
-        float cy = (rc_min.top + rc_min.bottom) * 0.5f;
-        Gdiplus::Pen pen(gdip(hover_ctrl_ == kCtrlMin ? kTextPrimary : kTextMuted), 1.4f);
-        g.DrawLine(&pen, cx - 5.0f, cy, cx + 5.0f, cy);
+        const float cx = (static_cast<float>(rc_min.left) + static_cast<float>(rc_min.right)) * 0.5f;
+        const float cy = (static_cast<float>(rc_min.top) + static_cast<float>(rc_min.bottom)) * 0.5f;
+        g.DrawLine(&win_pen, cx - 5.0f, cy, cx + 5.0f, cy);
     }
 
-    // Max button
+    // Max / Restore button
     RECT rc_max = find_rc(kCtrlMax);
-    if (hover_ctrl_ == kCtrlMax) {
-        Gdiplus::SolidBrush hbr(gdip(kBgHover));
-        g.FillRectangle(&hbr, static_cast<int>(rc_max.left), static_cast<int>(rc_max.top),
-                        static_cast<int>(rc_max.right - rc_max.left), static_cast<int>(rc_max.bottom - rc_max.top));
+    if (pressed_ctrl_ == kCtrlMax) {
+        fill_round_rect(g, rc_max, 0.0f, gdip(kBgElevated));
+    } else if (hover_ctrl_ == kCtrlMax) {
+        fill_round_rect(g, rc_max, 0.0f, gdip(kBgHover));
     }
     {
-        float cx = (rc_max.left + rc_max.right) * 0.5f;
-        float cy = (rc_max.top + rc_max.bottom) * 0.5f;
-        Gdiplus::Pen pen(gdip(hover_ctrl_ == kCtrlMax ? kTextPrimary : kTextMuted), 1.3f);
-        g.DrawRectangle(&pen, cx - 4.5f, cy - 4.5f, 9.0f, 9.0f);
+        const float cx = (static_cast<float>(rc_max.left) + static_cast<float>(rc_max.right)) * 0.5f;
+        const float cy = (static_cast<float>(rc_max.top) + static_cast<float>(rc_max.bottom)) * 0.5f;
+        if (IsZoomed(hwnd_)) {
+            // Overlapping double-rect restore icon
+            Gdiplus::GraphicsPath front_path;
+            add_round_rect(front_path, Gdiplus::RectF(cx - 5.0f, cy - 3.0f, 8.0f, 8.0f), 1.5f);
+            g.DrawPath(&win_pen, &front_path);
+
+            Gdiplus::GraphicsPath back_path;
+            back_path.AddLine(cx - 2.5f, cy - 3.0f, cx - 2.5f, cy - 5.0f);
+            back_path.AddLine(cx - 2.5f, cy - 5.0f, cx + 5.0f, cy - 5.0f);
+            back_path.AddLine(cx + 5.0f, cy - 5.0f, cx + 5.0f, cy + 2.5f);
+            back_path.AddLine(cx + 5.0f, cy + 2.5f, cx + 3.0f, cy + 2.5f);
+            g.DrawPath(&win_pen, &back_path);
+        } else {
+            // 10x10 rounded rect
+            Gdiplus::GraphicsPath max_path;
+            add_round_rect(max_path, Gdiplus::RectF(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f), 1.5f);
+            g.DrawPath(&win_pen, &max_path);
+        }
     }
 
     // Close button
     RECT rc_close = find_rc(kCtrlClose);
-    draw_close_x(g, rc_close, hover_ctrl_ == kCtrlClose, pressed_ctrl_ == kCtrlClose);
+    draw_close_x(g, rc_close, hover_ctrl_ == kCtrlClose, pressed_ctrl_ == kCtrlClose, 0.0f);
 }
 
 void EditorWindow::paint_sidebar(void* g_ptr) {
     auto& g = *static_cast<Gdiplus::Graphics*>(g_ptr);
 
-    Gdiplus::SolidBrush sb_bg(gdip(kBgSurface));
-    g.FillRectangle(&sb_bg, static_cast<int>(rc_sidebar_.left), static_cast<int>(rc_sidebar_.top),
-                    static_cast<int>(rc_sidebar_.right - rc_sidebar_.left),
-                    static_cast<int>(rc_sidebar_.bottom - rc_sidebar_.top));
-
-    Gdiplus::Pen div_pen(gdip(kBorderSubtle), 1.0f);
-    g.DrawLine(&div_pen, static_cast<int>(rc_sidebar_.right - 1), static_cast<int>(rc_sidebar_.top),
-               static_cast<int>(rc_sidebar_.right - 1), static_cast<int>(rc_sidebar_.bottom));
-
     g.SetClip(Gdiplus::Rect(static_cast<int>(rc_sidebar_.left), static_cast<int>(rc_sidebar_.top),
-                            static_cast<int>(rc_sidebar_.right - rc_sidebar_.left - 1),
+                            static_cast<int>(rc_sidebar_.right - rc_sidebar_.left),
                             static_cast<int>(rc_sidebar_.bottom - rc_sidebar_.top)));
 
     auto find_rc = [&](int id, RECT& out) -> bool {
@@ -1363,25 +1471,25 @@ void EditorWindow::paint_sidebar(void* g_ptr) {
         return false;
     };
 
-    const int sx = 12;
-    const int sw = kSidebarW - 24;
-    int sy = kTitleBarH + 12 - sidebar_scroll_;
+    const int sx = static_cast<int>(rc_sidebar_.left);
+    const int sw = static_cast<int>(rc_sidebar_.right - rc_sidebar_.left);
+    int sy = static_cast<int>(rc_sidebar_.top) - sidebar_scroll_;
     RECT r{};
 
-    // General card
-    RECT c1{sx, sy, sx + sw, sy + 44};
-    fill_round_rect(g, c1, 8.0f, gdip(kBgElevated));
-    stroke_round_rect(g, c1, 8.0f, gdip(kBorderCard));
+    // General card (h=46)
+    RECT c1{sx, sy, sx + sw, sy + 46};
+    fill_round_rect(g, c1, 10.0f, gdip(kBgSurface));
+    stroke_round_rect(g, c1, 10.0f, gdip(kBorderCard));
     if (find_rc(kCtrlListener, r)) {
         draw_checkbox_row(g, font_cache_.get(), r, I18n::w("enable_listener"),
                           cfg_.enable_listener, hover_ctrl_ == kCtrlListener);
     }
-    sy += 54;
+    sy += 46 + 12;
 
-    // Rain card
-    RECT c2{sx, sy, sx + sw, sy + 178};
-    fill_round_rect(g, c2, 8.0f, gdip(kBgElevated));
-    stroke_round_rect(g, c2, 8.0f, gdip(kBorderCard));
+    // Rain card (h=184)
+    RECT c2{sx, sy, sx + sw, sy + 184};
+    fill_round_rect(g, c2, 10.0f, gdip(kBgSurface));
+    stroke_round_rect(g, c2, 10.0f, gdip(kBorderCard));
     if (find_rc(kCtrlRainEnable, r)) {
         draw_checkbox_row(g, font_cache_.get(), r, I18n::w("enable_rain"),
                           cfg_.rain.enabled, hover_ctrl_ == kCtrlRainEnable);
@@ -1395,28 +1503,34 @@ void EditorWindow::paint_sidebar(void* g_ptr) {
         draw_checkbox_row(g, font_cache_.get(), r, I18n::w("rain_fade"),
                           cfg_.rain.fade_enabled, hover_ctrl_ == kCtrlRainFade);
     }
-    RECT dir_lbl{sx + 10, sy + 118, sx + sw - 10, sy + 136};
-    draw_text(g, font_cache_.get(), I18n::w("rain_direction"), dir_lbl, 11.5f, false, gdip(kTextMuted));
+    RECT dir_lbl{sx + 12, sy + 122, sx + sw - 12, sy + 140};
+    draw_text(g, font_cache_.get(), I18n::w("rain_direction"), dir_lbl, 12.0f, false, gdip(kTextMuted));
 
     const bool dir_up = (cfg_.rain.direction != "down");
     if (find_rc(kCtrlRainUp, r)) {
-        fill_round_rect(g, r, 5.0f, gdip(dir_up ? kAccent : (hover_ctrl_ == kCtrlRainUp ? kBgHover : kBgControl)));
-        if (!dir_up) stroke_round_rect(g, r, 5.0f, gdip(kBorderDefault));
-        draw_text(g, font_cache_.get(), I18n::w("rain_up"), r, 11.5f, dir_up,
+        const COLORREF bg = dir_up
+            ? (pressed_ctrl_ == kCtrlRainUp ? kAccentPressed : (hover_ctrl_ == kCtrlRainUp ? kAccentHover : kAccent))
+            : (pressed_ctrl_ == kCtrlRainUp ? kBgPressed : (hover_ctrl_ == kCtrlRainUp ? kBgHover : kBgControl));
+        fill_round_rect(g, r, 6.0f, gdip(bg));
+        if (!dir_up) stroke_round_rect(g, r, 6.0f, gdip(kBorderDefault));
+        draw_text(g, font_cache_.get(), I18n::w("rain_up"), r, 12.0f, dir_up,
                   gdip(dir_up ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
     }
     if (find_rc(kCtrlRainDown, r)) {
-        fill_round_rect(g, r, 5.0f, gdip(!dir_up ? kAccent : (hover_ctrl_ == kCtrlRainDown ? kBgHover : kBgControl)));
-        if (dir_up) stroke_round_rect(g, r, 5.0f, gdip(kBorderDefault));
-        draw_text(g, font_cache_.get(), I18n::w("rain_down"), r, 11.5f, !dir_up,
+        const COLORREF bg = !dir_up
+            ? (pressed_ctrl_ == kCtrlRainDown ? kAccentPressed : (hover_ctrl_ == kCtrlRainDown ? kAccentHover : kAccent))
+            : (pressed_ctrl_ == kCtrlRainDown ? kBgPressed : (hover_ctrl_ == kCtrlRainDown ? kBgHover : kBgControl));
+        fill_round_rect(g, r, 6.0f, gdip(bg));
+        if (dir_up) stroke_round_rect(g, r, 6.0f, gdip(kBorderDefault));
+        draw_text(g, font_cache_.get(), I18n::w("rain_down"), r, 12.0f, !dir_up,
                   gdip(!dir_up ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
     }
-    sy += 188;
+    sy += 184 + 12;
 
-    // Display card
-    RECT c3{sx, sy, sx + sw, sy + 168};
-    fill_round_rect(g, c3, 8.0f, gdip(kBgElevated));
-    stroke_round_rect(g, c3, 8.0f, gdip(kBorderCard));
+    // Display card (h=176)
+    RECT c3{sx, sy, sx + sw, sy + 176};
+    fill_round_rect(g, c3, 10.0f, gdip(kBgSurface));
+    stroke_round_rect(g, c3, 10.0f, gdip(kBorderCard));
     if (find_rc(kCtrlShowGrid, r)) {
         draw_checkbox_row(g, font_cache_.get(), r, I18n::w("show_grid"),
                           cfg_.display.grid_visible, hover_ctrl_ == kCtrlShowGrid);
@@ -1436,16 +1550,26 @@ void EditorWindow::paint_sidebar(void* g_ptr) {
                         hover_ctrl_ == kCtrlKeySpacing, active_slider_ == SliderId::KeySpacing);
     }
 
-    // Primary Add Key button
+    // Primary Add Key button (38px tall, 8.0f radius)
     if (find_rc(kCtrlAddKey, r)) {
-        fill_round_rect(g, r, 7.0f, gdip(hover_ctrl_ == kCtrlAddKey ? kTextSecondary : kAccent));
-        draw_text(g, font_cache_.get(), I18n::w("add_key"), r, 13.0f, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+        const COLORREF bg = (pressed_ctrl_ == kCtrlAddKey)
+                                ? kAccentPressed
+                                : (hover_ctrl_ == kCtrlAddKey ? kAccentHover : kAccent);
+        fill_round_rect(g, r, 8.0f, gdip(bg));
+        std::wstring add_txt = I18n::w("add_key");
+        if (add_txt.rfind(L"\uFF0B", 0) != 0 && add_txt.rfind(L"+", 0) != 0) {
+            add_txt = L"\uFF0B  " + add_txt;
+        }
+        draw_text(g, font_cache_.get(), add_txt, r, 13.0f, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
     }
 
-    // Profiles button
+    // Profiles button (36px tall, 8.0f radius)
     if (find_rc(kCtrlProfiles, r)) {
-        fill_round_rect(g, r, 7.0f, gdip(hover_ctrl_ == kCtrlProfiles ? kBgHover : kBgControl));
-        stroke_round_rect(g, r, 7.0f, gdip(hover_ctrl_ == kCtrlProfiles ? kBorderHover : kBorderDefault));
+        const COLORREF bg = (pressed_ctrl_ == kCtrlProfiles)
+                                ? kBgPressed
+                                : (hover_ctrl_ == kCtrlProfiles ? kBgHover : kBgControl);
+        fill_round_rect(g, r, 8.0f, gdip(bg));
+        stroke_round_rect(g, r, 8.0f, gdip(hover_ctrl_ == kCtrlProfiles ? kBorderHover : kBorderDefault));
         draw_text(g, font_cache_.get(), I18n::w("profiles"), r, 12.5f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
     }
 
@@ -1455,35 +1579,34 @@ void EditorWindow::paint_sidebar(void* g_ptr) {
 void EditorWindow::paint_canvas(void* g_ptr) {
     auto& g = *static_cast<Gdiplus::Graphics*>(g_ptr);
 
+    Gdiplus::GraphicsPath cv_clip;
+    add_round_rect(cv_clip, to_rectf(rc_canvas_), 10.0f);
+    g.SetClip(&cv_clip);
+
     Gdiplus::SolidBrush cv_bg(gdip(kBgCanvas));
     g.FillRectangle(&cv_bg, static_cast<int>(rc_canvas_.left), static_cast<int>(rc_canvas_.top),
                     static_cast<int>(rc_canvas_.right - rc_canvas_.left),
                     static_cast<int>(rc_canvas_.bottom - rc_canvas_.top));
 
-    g.SetClip(Gdiplus::Rect(static_cast<int>(rc_canvas_.left), static_cast<int>(rc_canvas_.top),
-                            static_cast<int>(rc_canvas_.right - rc_canvas_.left),
-                            static_cast<int>(rc_canvas_.bottom - rc_canvas_.top)));
-
-    // Grid lines
+    // Uniform 1px subtle OLED grid lines
     if (cfg_.display.grid_visible) {
         const int gs = std::max(1, cfg_.display.grid_size);
         const double step = 60.0 / gs;
-        Gdiplus::Pen minor_pen(Gdiplus::Color(22, 255, 255, 255), 1.0f);
-        Gdiplus::Pen major_pen(Gdiplus::Color(46, 255, 255, 255), 1.0f);
+        Gdiplus::Pen grid_pen(Gdiplus::Color(16, 250, 250, 250), 1.0f);
 
-        const int ox = rc_canvas_.left + kCanvasPadX;
-        const int oy = rc_canvas_.top + kCanvasPadY;
-        const int max_cols = static_cast<int>((rc_canvas_.right - ox) / step) + 2;
-        const int max_rows = static_cast<int>((rc_canvas_.bottom - oy) / step) + 2;
+        const int ox = static_cast<int>(rc_canvas_.left) + kCanvasPadX;
+        const int oy = static_cast<int>(rc_canvas_.top) + kCanvasPadY;
+        const int max_cols = static_cast<int>((static_cast<int>(rc_canvas_.right) - ox) / step) + 2;
+        const int max_rows = static_cast<int>((static_cast<int>(rc_canvas_.bottom) - oy) / step) + 2;
 
         for (int c = 0; c <= max_cols; ++c) {
             float x = static_cast<float>(ox + c * step);
-            g.DrawLine((c % gs == 0) ? &major_pen : &minor_pen, x, static_cast<float>(rc_canvas_.top),
+            g.DrawLine(&grid_pen, x, static_cast<float>(rc_canvas_.top),
                        x, static_cast<float>(rc_canvas_.bottom));
         }
         for (int r = 0; r <= max_rows; ++r) {
             float y = static_cast<float>(oy + r * step);
-            g.DrawLine((r % gs == 0) ? &major_pen : &minor_pen, static_cast<float>(rc_canvas_.left), y,
+            g.DrawLine(&grid_pen, static_cast<float>(rc_canvas_.left), y,
                        static_cast<float>(rc_canvas_.right), y);
         }
     }
@@ -1497,8 +1620,21 @@ void EditorWindow::paint_canvas(void* g_ptr) {
         const float rad = static_cast<float>(std::clamp(k.corner_radius, 0, max_rad));
 
         // Background
-        Gdiplus::Color bg_col(k.bg_color.a, k.bg_color.r, k.bg_color.g, k.bg_color.b);
-        fill_round_rect(g, kr, rad, bg_col);
+        if (k.bg_color.a > 0) {
+            Gdiplus::Color bg_col(k.bg_color.a, k.bg_color.r, k.bg_color.g, k.bg_color.b);
+            fill_round_rect(g, kr, rad, bg_col);
+        } else if (k.key_type == "kps_visualizer") {
+            Gdiplus::GraphicsPath guide_path;
+            Gdiplus::RectF grf = to_rectf(kr);
+            grf.X += 0.5f;
+            grf.Y += 0.5f;
+            grf.Width = std::max(0.0f, grf.Width - 1.0f);
+            grf.Height = std::max(0.0f, grf.Height - 1.0f);
+            add_round_rect(guide_path, grf, rad);
+            Gdiplus::Pen guide_pen(Gdiplus::Color(50, 250, 250, 250), 1.0f);
+            guide_pen.SetDashStyle(Gdiplus::DashStyleDash);
+            g.DrawPath(&guide_pen, &guide_path);
+        }
 
         // Border
         if (k.border_width > 0) {
@@ -1529,20 +1665,33 @@ void EditorWindow::paint_canvas(void* g_ptr) {
             }
         }
 
-        // Selection or hover highlight
+        // Inline selection or hover highlight (no detached outer ring)
         const bool selected = selected_indices_.contains(i);
         const bool hovered = (hover_key_idx_ == static_cast<int>(i));
         if (selected) {
-            RECT sel_rc{kr.left - 3, kr.top - 3, kr.right + 3, kr.bottom + 3};
-            stroke_round_rect(g, sel_rc, rad + 2.0f, gdip(kAccent), 2.0f);
+            Gdiplus::GraphicsPath sel_path;
+            Gdiplus::RectF srf = to_rectf(kr);
+            srf.X += 1.5f;
+            srf.Y += 1.5f;
+            srf.Width = std::max(0.0f, srf.Width - 3.0f);
+            srf.Height = std::max(0.0f, srf.Height - 3.0f);
+            add_round_rect(sel_path, srf, std::max(0.0f, rad - 1.0f));
+            Gdiplus::Pen sel_pen(gdip(kBorderFocus), 3.0f);
+            g.DrawPath(&sel_pen, &sel_path);
         } else if (hovered) {
-            RECT hov_rc{kr.left - 2, kr.top - 2, kr.right + 2, kr.bottom + 2};
-            stroke_round_rect(g, hov_rc, rad + 1.0f,
-                              gdip(format_painter_active_ ? kAccent : kBorderHover), 1.5f);
+            Gdiplus::GraphicsPath hov_path;
+            Gdiplus::RectF hrf = to_rectf(kr);
+            hrf.X += 0.75f;
+            hrf.Y += 0.75f;
+            hrf.Width = std::max(0.0f, hrf.Width - 1.5f);
+            hrf.Height = std::max(0.0f, hrf.Height - 1.5f);
+            add_round_rect(hov_path, hrf, rad);
+            Gdiplus::Pen hov_pen(gdip(format_painter_active_ ? kAccent : kBorderHover), 1.5f);
+            g.DrawPath(&hov_pen, &hov_path);
         }
     }
 
-    // Marquee rectangle
+    // Marquee rectangle (1px dashed border + translucent fill)
     if (marquee_active_) {
         RECT mr{
             std::min(marquee_start_.x, marquee_curr_.x),
@@ -1550,42 +1699,65 @@ void EditorWindow::paint_canvas(void* g_ptr) {
             std::max(marquee_start_.x, marquee_curr_.x),
             std::max(marquee_start_.y, marquee_curr_.y),
         };
-        Gdiplus::SolidBrush mbr(Gdiplus::Color(30, 250, 250, 250));
+        Gdiplus::SolidBrush mbr(Gdiplus::Color(22, 250, 250, 250));
         g.FillRectangle(&mbr, static_cast<int>(mr.left), static_cast<int>(mr.top),
                         static_cast<int>(mr.right - mr.left), static_cast<int>(mr.bottom - mr.top));
         Gdiplus::Pen mpen(Gdiplus::Color(180, 250, 250, 250), 1.0f);
+        mpen.SetDashStyle(Gdiplus::DashStyleDash);
         g.DrawRectangle(&mpen, static_cast<int>(mr.left), static_cast<int>(mr.top),
                         static_cast<int>(mr.right - mr.left), static_cast<int>(mr.bottom - mr.top));
     }
 
-    // Bottom hint bar
-    RECT hint_rc{rc_canvas_.left + 14, rc_canvas_.bottom - 28, rc_canvas_.right - 14, rc_canvas_.bottom - 6};
-    std::wstring hint = format_painter_active_
-                            ? (I18n::is_zh() ? L"格式刷已激活 · 点击目标按键应用样式 · 按 Esc 退出"
-                                             : L"Format Painter Active · Click target key · Press Esc to exit")
-                            : I18n::w("edit_hint");
-    draw_text(g, font_cache_.get(), hint, hint_rc, 11.5f, format_painter_active_,
-              gdip(format_painter_active_ ? kAccent : kTextDim));
+    // Empty canvas centered hint
+    if (cfg_.keys.empty()) {
+        draw_text(g, font_cache_.get(), I18n::w("edit_hint"), rc_canvas_, 13.0f, false,
+                  gdip(kTextSubtle), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter);
+    }
+
+    // Format painter active banner at bottom
+    if (format_painter_active_) {
+        std::wstring hint = I18n::is_zh()
+                                ? L"格式刷已激活 · 点击目标按键应用样式 · 按 Esc 退出"
+                                : L"Format Painter Active · Click target key · Press Esc to exit";
+        RECT banner_rc{rc_canvas_.left + 16, rc_canvas_.bottom - 34, rc_canvas_.right - 16, rc_canvas_.bottom - 8};
+        fill_round_rect(g, banner_rc, 8.0f, gdip(kBgFloating, 235));
+        stroke_round_rect(g, banner_rc, 8.0f, gdip(kBorderFloating));
+        draw_text(g, font_cache_.get(), hint, banner_rc, 11.5f, true,
+                  gdip(kAccent), Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter);
+    }
 
     g.ResetClip();
+    stroke_round_rect(g, rc_canvas_, 10.0f, gdip(kBorderCard), 1.0f);
 }
 
 void EditorWindow::paint_inspector(void* g_ptr) {
-    if (!inspector_open_ || selected_indices_.empty()) return;
+    if (!is_inspector_visible()) return;
     const KeyItem* pk = primary_selected_key();
     if (!pk) return;
 
     auto& g = *static_cast<Gdiplus::Graphics*>(g_ptr);
-    Gdiplus::SolidBrush bg(gdip(kBgSurface));
-    g.FillRectangle(&bg, static_cast<int>(rc_inspector_.left), static_cast<int>(rc_inspector_.top),
-                    static_cast<int>(rc_inspector_.right - rc_inspector_.left),
-                    static_cast<int>(rc_inspector_.bottom - rc_inspector_.top));
 
-    Gdiplus::Pen div_pen(gdip(kBorderSubtle), 1.0f);
-    g.DrawLine(&div_pen, static_cast<int>(rc_inspector_.left), static_cast<int>(rc_inspector_.top),
-               static_cast<int>(rc_inspector_.left), static_cast<int>(rc_inspector_.bottom));
-    g.DrawLine(&div_pen, static_cast<int>(rc_inspector_.left), kTitleBarH + 41,
-               static_cast<int>(rc_inspector_.right), kTitleBarH + 41);
+    const int insp_x = static_cast<int>(rc_inspector_.left);
+    const int insp_y = static_cast<int>(rc_inspector_.top);
+    const int insp_w = static_cast<int>(rc_inspector_.right - rc_inspector_.left);
+    const int insp_h = static_cast<int>(rc_inspector_.bottom - rc_inspector_.top);
+    const int hdr_h = 42;
+    const int hdr_bottom = insp_y + hdr_h;
+
+    // Clip to floating rounded card (12.0f radius)
+    Gdiplus::GraphicsPath card_clip;
+    add_round_rect(card_clip, to_rectf(rc_inspector_), 12.0f);
+    g.SetClip(&card_clip);
+
+    // Translucent floating card background (#0E0E11, alpha 242)
+    Gdiplus::SolidBrush bg(gdip(kBgFloating, 242));
+    g.FillRectangle(&bg, insp_x, insp_y, insp_w, insp_h);
+
+    // Elevated 42px header (#141417) + kBorderCard bottom divider
+    Gdiplus::SolidBrush hdr_bg(gdip(kBgElevated));
+    g.FillRectangle(&hdr_bg, insp_x, insp_y, insp_w, hdr_h);
+    Gdiplus::Pen hdr_div(gdip(kBorderCard), 1.0f);
+    g.DrawLine(&hdr_div, insp_x, hdr_bottom - 1, insp_x + insp_w, hdr_bottom - 1);
 
     auto find_rc = [&](int id, RECT& out) -> bool {
         for (const auto& c : controls_) {
@@ -1597,72 +1769,98 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         return false;
     };
 
-    // Inspector header
+    // Subtle "⋮⋮" grip + bold title + 28x28 close button
+    RECT grip_rc{insp_x + 12, insp_y, insp_x + 28, hdr_bottom};
+    draw_text(g, font_cache_.get(), L"\u22EE\u22EE", grip_rc, 13.0f, false, gdip(kTextSubtle));
+
     std::wstring title = I18n::w("prop_title");
     if (selected_indices_.size() > 1) {
-        title += L" · " + std::to_wstring(selected_indices_.size());
+        title += L" \u00B7 " + std::to_wstring(selected_indices_.size());
     }
-    RECT hdr_rc{rc_inspector_.left + 14, kTitleBarH + 4, rc_inspector_.right - 44, kTitleBarH + 38};
+    RECT hdr_rc{insp_x + 30, insp_y, insp_x + insp_w - 44, hdr_bottom};
     draw_text(g, font_cache_.get(), title, hdr_rc, 13.0f, true, gdip(kTextPrimary));
+
     RECT rc_ic{};
     if (find_rc(kCtrlInspClose, rc_ic)) {
-        if (hover_ctrl_ == kCtrlInspClose) fill_round_rect(g, rc_ic, 5.0f, gdip(kBgHover));
-        float cx = (rc_ic.left + rc_ic.right) * 0.5f;
-        float cy = (rc_ic.top + rc_ic.bottom) * 0.5f;
-        Gdiplus::Pen pen(gdip(hover_ctrl_ == kCtrlInspClose ? kTextPrimary : kTextMuted), 1.4f);
-        g.DrawLine(&pen, cx - 4.0f, cy - 4.0f, cx + 4.0f, cy + 4.0f);
-        g.DrawLine(&pen, cx + 4.0f, cy - 4.0f, cx - 4.0f, cy + 4.0f);
+        draw_close_x(g, rc_ic, hover_ctrl_ == kCtrlInspClose, pressed_ctrl_ == kCtrlInspClose, 6.0f);
     }
 
-    g.SetClip(Gdiplus::Rect(static_cast<int>(rc_inspector_.left + 1), kTitleBarH + 42,
-                            kInspectorW - 1, client_h_ - (kTitleBarH + 42)));
+    // Clip scrollable body inside card below header
+    g.SetClip(Gdiplus::Rect(insp_x + 1, hdr_bottom, std::max(0, insp_w - 2), std::max(0, insp_h - hdr_h - 1)),
+              Gdiplus::CombineModeIntersect);
 
-    const int ix = rc_inspector_.left + 14;
-    const int iw = kInspectorW - 28;
-    int iy = kTitleBarH + 46 - inspector_scroll_;
+    const int ix = insp_x + 14;
+    const int iw = std::max(1, insp_w - 28);
+    int iy = hdr_bottom + 10 - inspector_scroll_;
 
-    // Label edit chrome
+    // Label edit chrome (kBgBase, 1px kBorderDefault, 8.0f radius)
     RECT r_llbl{ix, iy, ix + iw, iy + 18};
-    draw_text(g, font_cache_.get(), I18n::w("nickname"), r_llbl, 11.5f, false, gdip(kTextMuted));
-    RECT r_lbox{ix, iy + 20, ix + iw, iy + 46};
-    fill_round_rect(g, r_lbox, 6.0f, gdip(kBgControl));
-    stroke_round_rect(g, r_lbox, 6.0f, gdip(kBorderDefault));
-    iy += 54;
+    draw_text(g, font_cache_.get(), I18n::w("nickname"), r_llbl, 12.0f, false, gdip(kTextMuted));
+    RECT r_lbox{ix, iy + 20, ix + iw, iy + 50};
+    fill_round_rect(g, r_lbox, 8.0f, gdip(kBgBase));
+    stroke_round_rect(g, r_lbox, 8.0f, gdip(kBorderDefault));
+    iy += 58;
 
     // KeyCode edit chrome (only for single-selected normal keys)
     if (pk->key_type == "normal" && selected_indices_.size() == 1) {
         RECT r_klbl{ix, iy, ix + iw, iy + 18};
-        draw_text(g, font_cache_.get(), I18n::w("key_code"), r_klbl, 11.5f, false, gdip(kTextMuted));
-        RECT r_kbox{ix, iy + 20, ix + iw, iy + 46};
-        fill_round_rect(g, r_kbox, 6.0f, gdip(kBgControl));
-        stroke_round_rect(g, r_kbox, 6.0f, gdip(kBorderDefault));
-        iy += 54;
+        draw_text(g, font_cache_.get(), I18n::w("key_code"), r_klbl, 12.0f, false, gdip(kTextMuted));
+        RECT r_kbox{ix, iy + 20, ix + iw, iy + 50};
+        fill_round_rect(g, r_kbox, 8.0f, gdip(kBgBase));
+        stroke_round_rect(g, r_kbox, 8.0f, gdip(kBorderDefault));
+        iy += 58;
     }
 
-    // Color swatches
-    auto draw_swatch = [&](int id, const std::wstring& lbl, const ColorRGBA& col) {
-        RECT r{};
-        if (!find_rc(id, r)) return;
-        fill_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == id ? kBgHover : kBgControl));
-        stroke_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == id ? kBorderHover : kBorderDefault));
-        RECT box{r.left + 6, r.top + 9, r.left + 26, r.bottom - 9};
-        draw_checkerboard(g, box, 5);
+    // Full-width 30px color swatch rows (label on left + ColorButton on right)
+    auto draw_swatch_row = [&](int id, const std::wstring& lbl, const ColorRGBA& col) {
+        RECT btn{};
+        if (!find_rc(id, btn)) return;
+        RECT lbl_rc{ix, btn.top, btn.left - 6, btn.bottom};
+        draw_text(g, font_cache_.get(), lbl, lbl_rc, 12.0f, false, gdip(kTextMuted));
+
+        const bool hov = (hover_ctrl_ == id);
+        fill_round_rect(g, btn, 8.0f, gdip(kBgBase));
+
+        // Left 32px checkerboard + color fill, clipped to rounded button left area
+        Gdiplus::GraphicsState state = g.Save();
+        Gdiplus::GraphicsPath btn_clip;
+        add_round_rect(btn_clip, to_rectf(btn), 8.0f);
+        g.SetClip(&btn_clip, Gdiplus::CombineModeIntersect);
+        RECT swatch_rc{btn.left, btn.top, btn.left + 32, btn.bottom};
+        g.SetClip(Gdiplus::Rect(static_cast<int>(swatch_rc.left), static_cast<int>(swatch_rc.top),
+                                static_cast<int>(swatch_rc.right - swatch_rc.left),
+                                static_cast<int>(swatch_rc.bottom - swatch_rc.top)),
+                  Gdiplus::CombineModeIntersect);
+        draw_checkerboard(g, swatch_rc, 5);
         Gdiplus::SolidBrush cbr(Gdiplus::Color(col.a, col.r, col.g, col.b));
-        g.FillRectangle(&cbr, static_cast<int>(box.left), static_cast<int>(box.top),
-                        static_cast<int>(box.right - box.left), static_cast<int>(box.bottom - box.top));
-        Gdiplus::Pen bpen(gdip(kBorderStrong), 1.0f);
-        g.DrawRectangle(&bpen, static_cast<int>(box.left), static_cast<int>(box.top),
-                        static_cast<int>(box.right - box.left - 1), static_cast<int>(box.bottom - box.top - 1));
-        RECT tr{box.right + 6, r.top, r.right - 4, r.bottom};
-        draw_text(g, font_cache_.get(), lbl, tr, 11.0f, false, gdip(kTextSecondary));
+        g.FillRectangle(&cbr, static_cast<int>(swatch_rc.left), static_cast<int>(swatch_rc.top),
+                        static_cast<int>(swatch_rc.right - swatch_rc.left),
+                        static_cast<int>(swatch_rc.bottom - swatch_rc.top));
+        g.Restore(state);
+
+        // 1px vertical separator
+        Gdiplus::Pen sep_pen(gdip(kBorderDefault), 1.0f);
+        g.DrawLine(&sep_pen, static_cast<int>(btn.left) + 32, static_cast<int>(btn.top) + 1,
+                   static_cast<int>(btn.left) + 32, static_cast<int>(btn.bottom) - 1);
+
+        // #RRGGBB · NN% readout
+        const int pct = static_cast<int>(std::lround(static_cast<double>(col.a) * 100.0 / 255.0));
+        wchar_t hex_buf[32]{};
+        std::swprintf(hex_buf, 32, L"#%02X%02X%02X \u00B7 %d%%",
+                      static_cast<unsigned>(col.r), static_cast<unsigned>(col.g),
+                      static_cast<unsigned>(col.b), pct);
+        RECT tr{btn.left + 40, btn.top, btn.right - 8, btn.bottom};
+        draw_text(g, font_cache_.get(), hex_buf, tr, 11.5f, false, gdip(kTextSecondary));
+
+        stroke_round_rect(g, btn, 8.0f, gdip(hov ? kBorderFocus : kBorderDefault));
     };
 
     ColorRGBA pressed_preview = resolve_pressed_bg(*pk);
-    draw_swatch(kCtrlColorBg, I18n::w("bg_color"), pk->bg_color);
-    draw_swatch(kCtrlColorPressed, I18n::w("pressed_color"), pressed_preview);
-    draw_swatch(kCtrlColorRain, I18n::w("rain_color"), pk->rain_color);
-    draw_swatch(kCtrlColorBorder, I18n::w("border_color"), pk->border_color);
-    draw_swatch(kCtrlColorText, I18n::w("text_color"), pk->text_color);
+    draw_swatch_row(kCtrlColorBg, I18n::w("bg_color"), pk->bg_color);
+    draw_swatch_row(kCtrlColorPressed, I18n::w("pressed_color"), pressed_preview);
+    draw_swatch_row(kCtrlColorRain, I18n::w("rain_color"), pk->rain_color);
+    draw_swatch_row(kCtrlColorBorder, I18n::w("border_color"), pk->border_color);
+    draw_swatch_row(kCtrlColorText, I18n::w("text_color"), pk->text_color);
 
     // Sliders
     RECT r{};
@@ -1693,8 +1891,11 @@ void EditorWindow::paint_inspector(void* g_ptr) {
                           pk->show_counter, hover_ctrl_ == kCtrlShowCounter);
     }
     if (find_rc(kCtrlResetCounter, r)) {
-        fill_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlResetCounter ? kBgHover : kBgControl));
-        stroke_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlResetCounter ? kBorderHover : kBorderDefault));
+        const COLORREF rc_bg = (pressed_ctrl_ == kCtrlResetCounter)
+                                   ? kBgPressed
+                                   : (hover_ctrl_ == kCtrlResetCounter ? kBgHover : kBgControl);
+        fill_round_rect(g, r, 8.0f, gdip(rc_bg));
+        stroke_round_rect(g, r, 8.0f, gdip(hover_ctrl_ == kCtrlResetCounter ? kBorderHover : kBorderDefault));
         draw_text(g, font_cache_.get(), I18n::w("reset_counter"), r, 12.0f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
     }
 
@@ -1706,19 +1907,19 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         if (has_va || has_vk) {
             const RECT& ref = has_va ? r_va : r_vk;
             RECT r_slbl{ix, ref.top - 20, ix + iw, ref.top - 2};
-            draw_text(g, font_cache_.get(), I18n::w("viz_source"), r_slbl, 11.5f, false, gdip(kTextMuted));
+            draw_text(g, font_cache_.get(), I18n::w("viz_source"), r_slbl, 12.0f, false, gdip(kTextMuted));
         }
 
         bool is_audio = (pk->viz_source != "kps");
         if (has_va) {
-            fill_round_rect(g, r_va, 5.0f, gdip(is_audio ? kAccent : (hover_ctrl_ == kCtrlVizAudio ? kBgHover : kBgControl)));
-            if (!is_audio) stroke_round_rect(g, r_va, 5.0f, gdip(kBorderDefault));
+            fill_round_rect(g, r_va, 6.0f, gdip(is_audio ? kAccent : (hover_ctrl_ == kCtrlVizAudio ? kBgHover : kBgControl)));
+            if (!is_audio) stroke_round_rect(g, r_va, 6.0f, gdip(kBorderDefault));
             draw_text(g, font_cache_.get(), I18n::w("viz_audio"), r_va, 11.5f, is_audio,
                       gdip(is_audio ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
         }
         if (has_vk) {
-            fill_round_rect(g, r_vk, 5.0f, gdip(!is_audio ? kAccent : (hover_ctrl_ == kCtrlVizKps ? kBgHover : kBgControl)));
-            if (is_audio) stroke_round_rect(g, r_vk, 5.0f, gdip(kBorderDefault));
+            fill_round_rect(g, r_vk, 6.0f, gdip(!is_audio ? kAccent : (hover_ctrl_ == kCtrlVizKps ? kBgHover : kBgControl)));
+            if (is_audio) stroke_round_rect(g, r_vk, 6.0f, gdip(kBorderDefault));
             draw_text(g, font_cache_.get(), I18n::w("viz_kps"), r_vk, 11.5f, !is_audio,
                       gdip(!is_audio ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
         }
@@ -1730,12 +1931,12 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         if (has_vb || has_vw || has_vl) {
             const RECT& ref = has_vb ? r_vb : (has_vw ? r_vw : r_vl);
             RECT r_stlbl{ix, ref.top - 20, ix + iw, ref.top - 2};
-            draw_text(g, font_cache_.get(), I18n::w("viz_style"), r_stlbl, 11.5f, false, gdip(kTextMuted));
+            draw_text(g, font_cache_.get(), I18n::w("viz_style"), r_stlbl, 12.0f, false, gdip(kTextMuted));
         }
 
         auto draw_seg = [&](const RECT& sr, int cid, const std::wstring& l, bool act) {
-            fill_round_rect(g, sr, 5.0f, gdip(act ? kAccent : (hover_ctrl_ == cid ? kBgHover : kBgControl)));
-            if (!act) stroke_round_rect(g, sr, 5.0f, gdip(kBorderDefault));
+            fill_round_rect(g, sr, 6.0f, gdip(act ? kAccent : (hover_ctrl_ == cid ? kBgHover : kBgControl)));
+            if (!act) stroke_round_rect(g, sr, 6.0f, gdip(kBorderDefault));
             draw_text(g, font_cache_.get(), l, sr, 11.0f, act, gdip(act ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
         };
         if (has_vb) draw_seg(r_vb, kCtrlVizBars, I18n::w("viz_bars"), pk->viz_style == "bars" || pk->viz_style.empty());
@@ -1748,14 +1949,19 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         }
     }
 
-    // Delete button
+    // Delete button (8.0f radius, hover kDangerBgHover + kDangerFgHover, pressed kDangerBgPressed)
     if (find_rc(kCtrlDeleteKey, r)) {
-        fill_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlDeleteKey ? kDangerBgHover : kDangerBg));
-        stroke_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlDeleteKey ? kDanger : kDangerBorder));
-        draw_text(g, font_cache_.get(), I18n::w("delete_key"), r, 12.5f, true, gdip(kDangerFg), Gdiplus::StringAlignmentCenter);
+        const bool del_pressed = (pressed_ctrl_ == kCtrlDeleteKey);
+        const bool del_hovered = (hover_ctrl_ == kCtrlDeleteKey);
+        const COLORREF del_bg = del_pressed ? kDangerBgPressed : (del_hovered ? kDangerBgHover : kDangerBg);
+        const COLORREF del_fg = (del_hovered || del_pressed) ? kDangerFgHover : kDangerFg;
+        fill_round_rect(g, r, 8.0f, gdip(del_bg));
+        stroke_round_rect(g, r, 8.0f, gdip((del_hovered || del_pressed) ? kDanger : kDangerBorder));
+        draw_text(g, font_cache_.get(), I18n::w("delete_key"), r, 12.5f, true, gdip(del_fg), Gdiplus::StringAlignmentCenter);
     }
 
     g.ResetClip();
+    stroke_round_rect(g, rc_inspector_, 12.0f, gdip(kBorderFloating), 1.0f);
 }
 
 void EditorWindow::paint() {
@@ -1778,6 +1984,10 @@ void EditorWindow::paint() {
         Gdiplus::Graphics g(back_dc_);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+
+        // Full client background in kBgBase (#09090B)
+        Gdiplus::SolidBrush base_bg(gdip(kBgBase));
+        g.FillRectangle(&base_bg, 0, 0, client_w_, client_h_);
 
         paint_titlebar(&g);
         paint_sidebar(&g);
@@ -1877,7 +2087,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_CTLCOLOREDIT: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
             SetTextColor(hdc, kTextPrimary);
-            SetBkColor(hdc, kBgControl);
+            SetBkColor(hdc, kBgBase);
             return reinterpret_cast<LRESULT>(edit_bg_brush_);
         }
 
@@ -2062,6 +2272,9 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
 
             if (pt_in_rect(x, y, rc_canvas_)) {
+                if (is_inspector_visible() && pt_in_rect(x, y, rc_inspector_)) {
+                    return 0;
+                }
                 int kid = hit_test_canvas_key(x, y);
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
                 if (kid >= 0) {

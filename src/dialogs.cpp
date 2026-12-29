@@ -111,8 +111,8 @@ void draw_close_button(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool 
     } else if (hovered) {
         fill_round_rect(g, rc, 6.0f, gdip(kCloseHover));
     }
-    const float cx = (rc.left + rc.right) * 0.5f;
-    const float cy = (rc.top + rc.bottom) * 0.5f;
+    const float cx = static_cast<float>(rc.left + rc.right) * 0.5f;
+    const float cy = static_cast<float>(rc.top + rc.bottom) * 0.5f;
     const float half = 4.5f;
     Gdiplus::Pen pen(gdip((hovered || pressed) ? kTextPrimary : kTextMuted), 1.5f);
     pen.SetStartCap(Gdiplus::LineCapRound);
@@ -123,7 +123,7 @@ void draw_close_button(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool 
 
 void draw_checkbox(Gdiplus::Graphics& g, const RECT& box, bool checked, bool hovered) {
     if (checked) {
-        fill_round_rect(g, box, 4.0f, gdip(kAccent));
+        fill_round_rect(g, box, 5.0f, gdip(kAccent));
         Gdiplus::Pen pen(gdip(kAccentFg), 2.0f);
         pen.SetStartCap(Gdiplus::LineCapRound);
         pen.SetEndCap(Gdiplus::LineCapRound);
@@ -139,9 +139,74 @@ void draw_checkbox(Gdiplus::Graphics& g, const RECT& box, bool checked, bool hov
         };
         g.DrawLines(&pen, pts, 3);
     } else {
-        fill_round_rect(g, box, 4.0f, gdip(hovered ? kBgHover : kBgControl));
-        stroke_round_rect(g, box, 4.0f, gdip(hovered ? kBorderHover : kBorderStrong));
+        fill_round_rect(g, box, 5.0f, gdip(kBgBase));
+        stroke_round_rect(g, box, 5.0f, gdip(hovered ? kTextMuted : kBorderStrong));
     }
+}
+
+void draw_primary_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
+                         float radius, bool hovered, bool pressed, float font_size = 12.5f) {
+    const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
+    fill_round_rect(g, rc, radius, gdip(bg));
+    draw_text(g, label, rc, font_size, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+}
+
+void draw_secondary_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
+                           float radius, bool hovered, bool pressed, bool disabled = false,
+                           float font_size = 12.5f) {
+    if (disabled) {
+        fill_round_rect(g, rc, radius, gdip(kBgElevated));
+        stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
+        draw_text(g, label, rc, font_size, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
+        return;
+    }
+    const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
+    const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
+    fill_round_rect(g, rc, radius, gdip(bg));
+    stroke_round_rect(g, rc, radius, gdip(bd));
+    draw_text(g, label, rc, font_size, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+}
+
+void draw_danger_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
+                        float radius, bool hovered, bool pressed, bool disabled = false,
+                        float font_size = 12.5f) {
+    if (disabled) {
+        fill_round_rect(g, rc, radius, gdip(kBgElevated));
+        stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
+        draw_text(g, label, rc, font_size, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
+        return;
+    }
+    const COLORREF bg = pressed ? kDangerBgPressed : (hovered ? kDangerBgHover : kDangerBg);
+    const COLORREF bd = (hovered || pressed) ? kDanger : kDangerBorder;
+    const COLORREF fg = pressed ? kDangerFg : (hovered ? kDangerFgHover : kDangerFg);
+    fill_round_rect(g, rc, radius, gdip(bg));
+    stroke_round_rect(g, rc, radius, gdip(bd));
+    draw_text(g, label, rc, font_size, false, gdip(fg), Gdiplus::StringAlignmentCenter);
+}
+
+void draw_segmented_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
+                           bool checked, bool hovered, bool pressed, float font_size = 12.0f) {
+    if (checked) {
+        const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
+        fill_round_rect(g, rc, 6.0f, gdip(bg));
+        draw_text(g, label, rc, font_size, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+    } else {
+        const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
+        const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
+        fill_round_rect(g, rc, 6.0f, gdip(bg));
+        stroke_round_rect(g, rc, 6.0f, gdip(bd));
+        draw_text(g, label, rc, font_size, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+    }
+}
+
+void draw_tile_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
+                      float radius, bool hovered, bool pressed, float font_size = 12.0f) {
+    const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
+    const COLORREF bd = (hovered || pressed) ? kBorderFocus : kBorderDefault;
+    const COLORREF fg = (hovered || pressed) ? kTextPrimary : kTextSecondary;
+    fill_round_rect(g, rc, radius, gdip(bg));
+    stroke_round_rect(g, rc, radius, gdip(bd));
+    draw_text(g, label, rc, font_size, false, gdip(fg), Gdiplus::StringAlignmentCenter);
 }
 
 POINT center_on_parent(HWND parent, int w, int h) {
@@ -278,9 +343,11 @@ std::pair<std::string, std::string> vk_to_code_and_label(WPARAM wParam, LPARAM l
 // ============================================================================
 
 struct AddKeyDialogState {
-    static constexpr int kW = 460;
-    static constexpr int kH = 428;
-    static constexpr int kHeaderH = 40;
+    static constexpr int kW = 440;
+    static constexpr int kH = 392;
+    static constexpr int kMarginX = 20;
+    static constexpr int kMarginTop = 16;
+    static constexpr int kHeaderDragH = 48;
 
     AddKeyResult result;
     bool done = false;
@@ -303,7 +370,8 @@ struct AddKeyDialogState {
     };
 
     RECT rc_close{};
-    RECT rc_prompt{};
+    int div1_y = 0;
+    int div2_y = 0;
     std::array<Tile, 6> tiles{{
         {"kps", "kps", "KPS", {}},
         {"total", "total_clicks", "TOTAL", {}},
@@ -321,28 +389,36 @@ struct AddKeyDialogState {
     }};
 
     AddKeyDialogState() {
-        rc_close = {kW - 38, 6, kW - 8, 34};
-        rc_prompt = {18, kHeaderH + 12, kW - 18, kHeaderH + 106};
+        rc_close = {kW - kMarginX - 28, kMarginTop, kW - kMarginX, kMarginTop + 28};
 
-        const int tile_top = rc_prompt.bottom + 36;
-        const int gap = 10;
-        const int tile_w = (kW - 36 - gap * 2) / 3;
-        const int tile_h = 54;
+        div1_y = 108;
+
+        // 2-col x 3-row special key tile grid (8px gap)
+        const int content_w = kW - kMarginX * 2;
+        const int tile_top = 150;
+        const int gap = 8;
+        const int tile_w = (content_w - gap) / 2;
+        const int tile_h = 38;
         for (int i = 0; i < 6; ++i) {
-            int col = i % 3;
-            int row = i / 3;
-            int x = 18 + col * (tile_w + gap);
+            int col = i % 2;
+            int row = i / 2;
+            int x = kMarginX + col * (tile_w + gap);
             int y = tile_top + row * (tile_h + gap);
-            tiles[static_cast<size_t>(i)].rc = {x, y, x + tile_w, y + tile_h};
+            int right = (col == 1) ? (kW - kMarginX) : (x + tile_w);
+            tiles[static_cast<size_t>(i)].rc = {x, y, right, y + tile_h};
         }
 
-        const int mouse_top = tile_top + 2 * tile_h + gap + 36;
-        const int mgap = 8;
-        const int mw = (kW - 36 - mgap * 4) / 5;
-        const int mh = 44;
+        div2_y = tile_top + 3 * tile_h + 2 * gap + 16;
+
+        // 5 compact mouse tile buttons (6px gap)
+        const int mouse_top = div2_y + 42;
+        const int mgap = 6;
+        const int mw = (content_w - mgap * 4) / 5;
+        const int mh = 34;
         for (int i = 0; i < 5; ++i) {
-            int x = 18 + i * (mw + mgap);
-            mouse_btns[static_cast<size_t>(i)].rc = {x, mouse_top, x + mw, mouse_top + mh};
+            int x = kMarginX + i * (mw + mgap);
+            int right = (i == 4) ? (kW - kMarginX) : (x + mw);
+            mouse_btns[static_cast<size_t>(i)].rc = {x, mouse_top, right, mouse_top + mh};
         }
     }
 
@@ -373,56 +449,45 @@ struct AddKeyDialogState {
             Gdiplus::SolidBrush bg(gdip(kBgSurface));
             g.FillRectangle(&bg, 0, 0, kW, kH);
 
-            // Header divider
-            Gdiplus::Pen div_pen(gdip(kBorderSubtle), 1.0f);
-            g.DrawLine(&div_pen, 0, kHeaderH, kW, kHeaderH);
-
-            // Header title & close
-            RECT rc_title{18, 0, kW - 50, kHeaderH};
-            draw_text(g, I18n::w("add_key"), rc_title, 13.5f, true, gdip(kTextPrimary));
+            // Top-right close button only (no header title or header divider)
             draw_close_button(g, rc_close, hover_id == 0, close_pressed);
 
-            // Prompt card
-            fill_round_rect(g, rc_prompt, 10.0f, gdip(kBgElevated));
-            stroke_round_rect(g, rc_prompt, 10.0f, gdip(kBorderCard));
-            RECT rc_p1{rc_prompt.left + 12, rc_prompt.top + 18, rc_prompt.right - 12, rc_prompt.top + 52};
-            RECT rc_p2{rc_prompt.left + 12, rc_prompt.top + 54, rc_prompt.right - 12, rc_prompt.bottom - 12};
-            draw_text(g, I18n::w("add_key_prompt"), rc_p1, 16.0f, true, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
-            draw_text(g, I18n::w("add_key_esc"), rc_p2, 12.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
+            // Prompt directly on #111114
+            RECT rc_p1{kMarginX, 46, kW - kMarginX, 72};
+            RECT rc_p2{kMarginX, 74, kW - kMarginX, 92};
+            draw_text(g, I18n::w("add_key_prompt"), rc_p1, 15.0f, true, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+            draw_text(g, I18n::w("add_key_esc"), rc_p2, 11.0f, false, gdip(kTextDim), Gdiplus::StringAlignmentCenter);
 
-            // Special widgets label & 3x2 tiles
-            RECT rc_sp_lbl{18, rc_prompt.bottom + 12, kW - 18, rc_prompt.bottom + 32};
-            draw_text(g, I18n::w("add_special"), rc_sp_lbl, 12.0f, false, gdip(kTextMuted));
+            // Divider 1
+            Gdiplus::Pen div_pen(gdip(kBorderCard), 1.0f);
+            g.DrawLine(&div_pen, kMarginX, div1_y, kW - kMarginX, div1_y);
+
+            // Special widgets label & 2x3 tiles
+            RECT rc_sp_lbl{kMarginX, div1_y + 14, kW - kMarginX, div1_y + 32};
+            draw_text(g, I18n::w("add_special"), rc_sp_lbl, 12.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
 
             for (int i = 0; i < 6; ++i) {
                 const auto& t = tiles[static_cast<size_t>(i)];
-                const bool hov = (hover_id == 10 + i);
-                fill_round_rect(g, t.rc, 8.0f, gdip(hov ? kBgHover : kBgControl));
-                stroke_round_rect(g, t.rc, 8.0f, gdip(hov ? kBorderHover : kBorderDefault));
-                RECT r_top{t.rc.left + 6, t.rc.top + 8, t.rc.right - 6, t.rc.top + 30};
-                RECT r_sub{t.rc.left + 6, t.rc.top + 30, t.rc.right - 6, t.rc.bottom - 6};
-                draw_text(g, I18n::utf8_to_wide(t.display_name), r_top, 13.0f, true, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
-                draw_text(g, I18n::w(t.i18n_key), r_sub, 11.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
+                const int tid = 10 + i;
+                const bool hov = (hover_id == tid);
+                const bool prs = (pressed_id == tid && hov);
+                draw_tile_button(g, t.rc, I18n::w(t.i18n_key), 8.0f, hov, prs, 12.0f);
             }
 
+            // Divider 2
+            g.DrawLine(&div_pen, kMarginX, div2_y, kW - kMarginX, div2_y);
+
             // Mouse buttons label & 5-button row
-            RECT rc_ms_lbl{18, tiles[3].rc.bottom + 12, kW - 18, tiles[3].rc.bottom + 32};
-            draw_text(g, I18n::w("add_mouse"), rc_ms_lbl, 12.0f, false, gdip(kTextMuted));
+            RECT rc_ms_lbl{kMarginX, div2_y + 14, kW - kMarginX, div2_y + 32};
+            draw_text(g, I18n::w("add_mouse"), rc_ms_lbl, 12.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
 
             for (int i = 0; i < 5; ++i) {
                 const auto& m = mouse_btns[static_cast<size_t>(i)];
-                const bool hov = (hover_id == 20 + i);
-                fill_round_rect(g, m.rc, 8.0f, gdip(hov ? kBgHover : kBgControl));
-                stroke_round_rect(g, m.rc, 8.0f, gdip(hov ? kBorderHover : kBorderDefault));
-                RECT r_top{m.rc.left + 4, m.rc.top + 5, m.rc.right - 4, m.rc.top + 23};
-                RECT r_sub{m.rc.left + 4, m.rc.top + 23, m.rc.right - 4, m.rc.bottom - 4};
-                draw_text(g, I18n::utf8_to_wide(m.display_name), r_top, 12.0f, true, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
-                draw_text(g, I18n::w(m.i18n_key), r_sub, 10.5f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
+                const int mid = 20 + i;
+                const bool hov = (hover_id == mid);
+                const bool prs = (pressed_id == mid && hov);
+                draw_tile_button(g, m.rc, I18n::w(m.i18n_key), 6.0f, hov, prs, 12.0f);
             }
-
-            // Outer border
-            RECT rc_all{0, 0, kW, kH};
-            stroke_round_rect(g, rc_all, 8.0f, gdip(kBorderCard));
         }
 
         BitBlt(hdc, 0, 0, kW, kH, mem, 0, 0, SRCCOPY);
@@ -495,7 +560,11 @@ LRESULT CALLBACK add_key_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
-            if (id < 0 && y < AddKeyDialogState::kHeaderH) {
+            if (id >= 0) {
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (y < AddKeyDialogState::kHeaderDragH) {
                 ReleaseCapture();
                 SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
                 return 0;
@@ -621,8 +690,10 @@ bool write_autostart_registry(bool enabled) {
 }
 
 struct SettingsDialogState {
-    static constexpr int kW = 460;
-    static constexpr int kHeaderH = 40;
+    static constexpr int kW = 560;
+    static constexpr int kMarginX = 22;
+    static constexpr int kMarginY = 18;
+    static constexpr int kHeaderDragH = 52;
 
     const std::filesystem::path& base_dir;
     AppConfig& cfg;
@@ -635,17 +706,23 @@ struct SettingsDialogState {
     int pressed_id = -1;
     bool close_pressed = false;
     bool tracking_mouse = false;
-    int height = 388;
+    int height = 340;
 
+    RECT rc_title{};
     RECT rc_close{};
-    RECT rc_card_lang{};
+    RECT rc_sec_lbl{};
+    RECT rc_card{};
+    RECT rc_lang_lbl{};
     RECT rc_btn_zh{};
     RECT rc_btn_en{};
-    RECT rc_card_mon{};
+    int div1_y = 0;
+    RECT rc_mon_lbl{};
     std::vector<RECT> rc_mon_btns;
-    RECT rc_card_auto{};
+    int div2_y = 0;
     RECT rc_auto_row{};
     RECT rc_auto_box{};
+    int footer_div_y = 0;
+    RECT rc_ver{};
     RECT rc_btn_close{};
 
     SettingsDialogState(const std::filesystem::path& bd, AppConfig& c, std::function<void()> cb)
@@ -656,43 +733,76 @@ struct SettingsDialogState {
     }
 
     void layout() {
-        rc_close = {kW - 38, 6, kW - 8, 34};
+        rc_close = {kW - kMarginX - 28, kMarginY, kW - kMarginX, kMarginY + 28};
+        rc_title = {kMarginX, kMarginY, rc_close.left - 10, kMarginY + 28};
 
-        int y = kHeaderH + 14;
-        // Card 1: Language
-        rc_card_lang = {18, y, kW - 18, y + 84};
-        int bw = (rc_card_lang.right - rc_card_lang.left - 34) / 2;
-        rc_btn_zh = {rc_card_lang.left + 12, y + 40, rc_card_lang.left + 12 + bw, y + 72};
-        rc_btn_en = {rc_btn_zh.right + 10, y + 40, rc_card_lang.right - 12, y + 72};
-        y = rc_card_lang.bottom + 12;
+        int y = kMarginY + 28 + 16;
+        rc_sec_lbl = {kMarginX, y, kW - kMarginX, y + 18};
+        y = static_cast<int>(rc_sec_lbl.bottom) + 8;
 
-        // Card 2: Monitor selection
+        const int card_top = y;
+        const int pad_x = 16;
+        const int inner_left = kMarginX + pad_x;
+        const int inner_right = kW - kMarginX - pad_x;
+
+        // Row 1: Language (52px tall)
+        const int row1_h = 52;
+        const int btn_h = 28;
+        const int lang_bw = 84;
+        const int lang_gap = 6;
+        const int lang_by = y + (row1_h - btn_h) / 2;
+        rc_btn_en = {inner_right - lang_bw, lang_by, inner_right, lang_by + btn_h};
+        rc_btn_zh = {rc_btn_en.left - lang_gap - lang_bw, lang_by, rc_btn_en.left - lang_gap, lang_by + btn_h};
+        rc_lang_lbl = {inner_left, y, rc_btn_zh.left - 12, y + row1_h};
+        y += row1_h;
+
+        div1_y = y;
+
+        // Row 2: Overlay Monitor (wraps cleanly if > 2 monitors)
         const int mon_count = std::max(1, static_cast<int>(monitors.size()));
         const int cols = std::min(2, mon_count);
         const int rows = (mon_count + cols - 1) / cols;
-        const int card_mon_h = 46 + rows * 38 + (rows - 1) * 8 + 10;
-        rc_card_mon = {18, y, kW - 18, y + card_mon_h};
+        const int mon_gap = 6;
+        const int mon_bw = 160;
+        const int row2_pad_y = 12;
+        const int row2_h = row2_pad_y * 2 + rows * btn_h + (rows - 1) * mon_gap;
+
         rc_mon_btns.clear();
-        const int inner_w = rc_card_mon.right - rc_card_mon.left - 24;
-        const int mbw = (inner_w - (cols - 1) * 8) / cols;
+        const int mon_grid_w = cols * mon_bw + (cols - 1) * mon_gap;
+        const int mon_grid_left = inner_right - mon_grid_w;
         for (int i = 0; i < static_cast<int>(monitors.size()); ++i) {
-            int col = i % cols;
             int row = i / cols;
-            int bx = rc_card_mon.left + 12 + col * (mbw + 8);
-            int by = rc_card_mon.top + 40 + row * 46;
-            rc_mon_btns.push_back({bx, by, bx + mbw, by + 38});
+            int col = i % cols;
+            int items_in_row = std::min(cols, static_cast<int>(monitors.size()) - row * cols);
+            int row_w = items_in_row * mon_bw + (items_in_row - 1) * mon_gap;
+            int row_left = inner_right - row_w;
+            int bx = row_left + col * (mon_bw + mon_gap);
+            int by = y + row2_pad_y + row * (btn_h + mon_gap);
+            rc_mon_btns.push_back({bx, by, bx + mon_bw, by + btn_h});
         }
-        y = rc_card_mon.bottom + 12;
+        rc_mon_lbl = {inner_left, y, mon_grid_left - 12, y + row2_h};
+        y += row2_h;
 
-        // Card 3: Autostart
-        rc_card_auto = {18, y, kW - 18, y + 54};
-        rc_auto_row = {rc_card_auto.left + 12, y + 11, rc_card_auto.right - 12, y + 43};
-        rc_auto_box = {rc_auto_row.left, y + 18, rc_auto_row.left + 18, y + 36};
-        y = rc_card_auto.bottom + 16;
+        div2_y = y;
 
-        // Bottom Close button
-        rc_btn_close = {kW - 18 - 96, y, kW - 18, y + 34};
-        height = rc_btn_close.bottom + 16;
+        // Row 3: Autostart (48px tall)
+        const int row3_h = 48;
+        const int cb_size = 17;
+        const int cb_y = y + (row3_h - cb_size) / 2;
+        rc_auto_row = {inner_left, y + 6, inner_right, y + row3_h - 6};
+        rc_auto_box = {inner_left, cb_y, inner_left + cb_size, cb_y + cb_size};
+        y += row3_h;
+
+        rc_card = {kMarginX, card_top, kW - kMarginX, y};
+
+        // Footer divider & footer row
+        footer_div_y = y + 16;
+        const int footer_y = footer_div_y + 14;
+        const int close_w = 96;
+        const int close_h = 34;
+        rc_btn_close = {kW - kMarginX - close_w, footer_y, kW - kMarginX, footer_y + close_h};
+        rc_ver = {kMarginX, footer_y, rc_btn_close.left - 12, footer_y + close_h};
+        height = footer_y + close_h + kMarginY;
     }
 
     int hit_test(int x, int y) const {
@@ -722,63 +832,60 @@ struct SettingsDialogState {
             Gdiplus::SolidBrush bg(gdip(kBgSurface));
             g.FillRectangle(&bg, 0, 0, kW, height);
 
-            Gdiplus::Pen div_pen(gdip(kBorderSubtle), 1.0f);
-            g.DrawLine(&div_pen, 0, kHeaderH, kW, kHeaderH);
-
-            RECT rc_title{18, 0, kW - 50, kHeaderH};
-            draw_text(g, I18n::w("general_settings"), rc_title, 13.5f, true, gdip(kTextPrimary));
+            // Header (no divider line)
+            draw_text(g, I18n::w("settings"), rc_title, 15.0f, true, gdip(kTextPrimary));
             draw_close_button(g, rc_close, hover_id == 0, close_pressed);
 
-            // Card 1: Language
-            fill_round_rect(g, rc_card_lang, 10.0f, gdip(kBgElevated));
-            stroke_round_rect(g, rc_card_lang, 10.0f, gdip(kBorderCard));
-            RECT r_l1{rc_card_lang.left + 12, rc_card_lang.top + 10, rc_card_lang.right - 12, rc_card_lang.top + 32};
-            draw_text(g, I18n::w("language"), r_l1, 12.5f, true, gdip(kTextSecondary));
+            // Section label above single card
+            draw_text(g, I18n::w("general_settings"), rc_sec_lbl, 12.0f, true, gdip(kTextMuted));
+
+            // Single elevated card
+            fill_round_rect(g, rc_card, 10.0f, gdip(kBgElevated));
+            stroke_round_rect(g, rc_card, 10.0f, gdip(kBorderCard));
 
             const bool is_zh = I18n::is_zh();
-            fill_round_rect(g, rc_btn_zh, 6.0f, gdip(is_zh ? kAccent : (hover_id == 1 ? kBgHover : kBgControl)));
-            if (!is_zh) stroke_round_rect(g, rc_btn_zh, 6.0f, gdip(hover_id == 1 ? kBorderHover : kBorderDefault));
-            draw_text(g, L"简体中文", rc_btn_zh, 12.5f, is_zh, gdip(is_zh ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
 
-            fill_round_rect(g, rc_btn_en, 6.0f, gdip(!is_zh ? kAccent : (hover_id == 2 ? kBgHover : kBgControl)));
-            if (is_zh) stroke_round_rect(g, rc_btn_en, 6.0f, gdip(hover_id == 2 ? kBorderHover : kBorderDefault));
-            draw_text(g, L"English", rc_btn_en, 12.5f, !is_zh, gdip(!is_zh ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+            // Row 1: Language
+            draw_text(g, I18n::w("language"), rc_lang_lbl, 13.0f, false, gdip(kTextSecondary));
+            draw_segmented_button(g, rc_btn_zh, L"简体中文", is_zh, hover_id == 1, pressed_id == 1 && hover_id == 1, 12.0f);
+            draw_segmented_button(g, rc_btn_en, L"English", !is_zh, hover_id == 2, pressed_id == 2 && hover_id == 2, 12.0f);
 
-            // Card 2: Monitor
-            fill_round_rect(g, rc_card_mon, 10.0f, gdip(kBgElevated));
-            stroke_round_rect(g, rc_card_mon, 10.0f, gdip(kBorderCard));
-            RECT r_m1{rc_card_mon.left + 12, rc_card_mon.top + 10, rc_card_mon.right - 12, rc_card_mon.top + 32};
-            draw_text(g, is_zh ? L"浮窗显示屏幕" : L"Overlay Monitor", r_m1, 12.5f, true, gdip(kTextSecondary));
+            // Card internal dividers
+            Gdiplus::Pen card_div(gdip(kBorderCard), 1.0f);
+            g.DrawLine(&card_div, static_cast<int>(rc_card.left) + 16, div1_y, static_cast<int>(rc_card.right) - 16, div1_y);
 
+            // Row 2: Overlay Monitor
+            draw_text(g, is_zh ? L"浮窗显示屏幕" : L"Overlay Monitor", rc_mon_lbl, 13.0f, false, gdip(kTextSecondary));
             for (size_t i = 0; i < monitors.size() && i < rc_mon_btns.size(); ++i) {
                 const auto& m = monitors[i];
                 const RECT& r = rc_mon_btns[i];
                 const bool active = (cfg.display.x >= m.rc_monitor.left && cfg.display.x < m.rc_monitor.right &&
                                      cfg.display.y >= m.rc_monitor.top && cfg.display.y < m.rc_monitor.bottom);
-                const bool hov = (hover_id == 100 + static_cast<int>(i));
-                fill_round_rect(g, r, 6.0f, gdip(active ? kAccent : (hov ? kBgHover : kBgControl)));
-                if (!active) stroke_round_rect(g, r, 6.0f, gdip(hov ? kBorderHover : kBorderDefault));
-                int mw = m.rc_monitor.right - m.rc_monitor.left;
-                int mh = m.rc_monitor.bottom - m.rc_monitor.top;
+                const int mid = 100 + static_cast<int>(i);
+                const bool hov = (hover_id == mid);
+                const bool prs = (pressed_id == mid && hov);
+                const int mw = static_cast<int>(m.rc_monitor.right - m.rc_monitor.left);
+                const int mh = static_cast<int>(m.rc_monitor.bottom - m.rc_monitor.top);
                 std::wstring label = (is_zh ? L"屏幕 " : L"Monitor ") + std::to_wstring(i + 1) +
                                      L" · " + std::to_wstring(mw) + L"×" + std::to_wstring(mh);
-                draw_text(g, label, r, 11.5f, active, gdip(active ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+                draw_segmented_button(g, r, label, active, hov, prs, 11.5f);
             }
 
-            // Card 3: Autostart
-            fill_round_rect(g, rc_card_auto, 10.0f, gdip(kBgElevated));
-            stroke_round_rect(g, rc_card_auto, 10.0f, gdip(kBorderCard));
+            g.DrawLine(&card_div, static_cast<int>(rc_card.left) + 16, div2_y, static_cast<int>(rc_card.right) - 16, div2_y);
+
+            // Row 3: Autostart
             draw_checkbox(g, rc_auto_box, cfg.autostart_enabled, hover_id == 3);
-            RECT r_auto_txt{rc_auto_box.right + 10, rc_auto_row.top, rc_auto_row.right, rc_auto_row.bottom};
-            draw_text(g, I18n::w("autostart"), r_auto_txt, 13.0f, false, gdip(kTextPrimary));
+            RECT r_auto_txt{rc_auto_box.right + 8, rc_auto_row.top, rc_auto_row.right, rc_auto_row.bottom};
+            draw_text(g, I18n::w("autostart"), r_auto_txt, 13.0f, false, gdip(kTextSecondary));
 
-            // Bottom Close Button
-            fill_round_rect(g, rc_btn_close, 6.0f, gdip(hover_id == 4 ? kBgHover : kBgControl));
-            stroke_round_rect(g, rc_btn_close, 6.0f, gdip(hover_id == 4 ? kBorderHover : kBorderDefault));
-            draw_text(g, I18n::w("close"), rc_btn_close, 12.5f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+            // Footer divider
+            g.DrawLine(&card_div, kMarginX, footer_div_y, kW - kMarginX, footer_div_y);
 
-            RECT rc_all{0, 0, kW, height};
-            stroke_round_rect(g, rc_all, 8.0f, gdip(kBorderCard));
+            // Footer: version left, primary white Close button right
+            const std::wstring ver_txt = L"v" + I18n::utf8_to_wide(MERCYKPS_VERSION_STR);
+            draw_text(g, ver_txt, rc_ver, 11.0f, false, gdip(kTextSubtle));
+            draw_primary_button(g, rc_btn_close, I18n::w("close"), 8.0f,
+                                hover_id == 4, pressed_id == 4 && hover_id == 4, 12.5f);
         }
 
         BitBlt(hdc, 0, 0, kW, height, mem, 0, 0, SRCCOPY);
@@ -840,7 +947,11 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
-            if (id < 0 && y < SettingsDialogState::kHeaderH) {
+            if (id >= 0) {
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (y < SettingsDialogState::kHeaderDragH) {
                 ReleaseCapture();
                 SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
                 return 0;
@@ -961,10 +1072,16 @@ std::wstring create_new_profile_file(const std::filesystem::path& base_dir) {
 }
 
 struct ProfileDialogState {
-    static constexpr int kW = 500;
-    static constexpr int kH = 440;
-    static constexpr int kHeaderH = 40;
-    static constexpr int kRowH = 38;
+    static constexpr int kW = 420;
+    static constexpr int kH = 520;
+    static constexpr int kMarginX = 20;
+    static constexpr int kMarginTop = 16;
+    static constexpr int kMarginBottom = 18;
+    static constexpr int kHeaderDragH = 52;
+    static constexpr int kListPad = 6;
+    static constexpr int kItemH = 40;
+    static constexpr int kItemGap = 5;
+    static constexpr int kRowStride = kItemH + kItemGap;
 
     const std::filesystem::path& base_dir;
     AppConfig& cfg;
@@ -979,32 +1096,44 @@ struct ProfileDialogState {
     bool changed = false;
     bool done = false;
 
+    RECT rc_title{};
     RECT rc_close{};
     RECT rc_list{};
-    RECT rc_btn_apply{};
     RECT rc_btn_new{};
+    RECT rc_btn_apply{};
+    RECT rc_btn_delete{};
+    int footer_div_y = 0;
     RECT rc_btn_import{};
     RECT rc_btn_export{};
-    RECT rc_btn_delete{};
     RECT rc_btn_close{};
 
     ProfileDialogState(const std::filesystem::path& bd, AppConfig& c)
         : base_dir(bd), cfg(c) {
-        rc_close = {kW - 38, 6, kW - 8, 34};
-        rc_list = {18, kHeaderH + 14, kW - 18, kH - 108};
+        rc_close = {kW - kMarginX - 28, kMarginTop, kW - kMarginX, kMarginTop + 28};
+        rc_title = {kMarginX, kMarginTop, rc_close.left - 10, kMarginTop + 28};
 
-        const int row1_y = rc_list.bottom + 14;
-        const int row2_y = row1_y + 42;
+        const int footer_h = 34;
+        const int footer_y = kH - kMarginBottom - footer_h;
+        footer_div_y = footer_y - 12;
+
+        const int toolbar_h = 34;
+        const int toolbar_y = footer_div_y - 12 - toolbar_h;
+
+        rc_list = {kMarginX, kMarginTop + 28 + 14, kW - kMarginX, toolbar_y - 12};
+
+        // Action toolbar: New / Apply / Delete
+        const int content_w = kW - kMarginX * 2;
         const int gap = 8;
-        const int bw3 = (kW - 36 - gap * 2) / 3;
+        const int bw3 = (content_w - gap * 2) / 3;
+        rc_btn_new = {kMarginX, toolbar_y, kMarginX + bw3, toolbar_y + toolbar_h};
+        rc_btn_apply = {rc_btn_new.right + gap, toolbar_y, rc_btn_new.right + gap + bw3, toolbar_y + toolbar_h};
+        rc_btn_delete = {rc_btn_apply.right + gap, toolbar_y, kW - kMarginX, toolbar_y + toolbar_h};
 
-        rc_btn_apply = {18, row1_y, 18 + bw3, row1_y + 34};
-        rc_btn_new = {rc_btn_apply.right + gap, row1_y, rc_btn_apply.right + gap + bw3, row1_y + 34};
-        rc_btn_import = {rc_btn_new.right + gap, row1_y, kW - 18, row1_y + 34};
-
-        rc_btn_export = {18, row2_y, 18 + bw3, row2_y + 34};
-        rc_btn_delete = {rc_btn_export.right + gap, row2_y, rc_btn_export.right + gap + bw3, row2_y + 34};
-        rc_btn_close = {rc_btn_delete.right + gap, row2_y, kW - 18, row2_y + 34};
+        // Single-row footer: Import + Export on left, primary white Close (90px) on right
+        const int io_w = 88;
+        rc_btn_import = {kMarginX, footer_y, kMarginX + io_w, footer_y + footer_h};
+        rc_btn_export = {rc_btn_import.right + gap, footer_y, rc_btn_import.right + gap + io_w, footer_y + footer_h};
+        rc_btn_close = {kW - kMarginX - 90, footer_y, kW - kMarginX, footer_y + footer_h};
 
         refresh_profiles(std::filesystem::path(I18n::utf8_to_wide(cfg.last_profile)).filename().wstring());
     }
@@ -1028,9 +1157,11 @@ struct ProfileDialogState {
     }
 
     void clamp_scroll() {
-        int content_h = static_cast<int>(profiles.size()) * kRowH + 8;
-        int view_h = rc_list.bottom - rc_list.top;
-        int max_scroll = std::max(0, content_h - view_h);
+        const int count = static_cast<int>(profiles.size());
+        const int items_h = (count > 0) ? (count * kItemH + (count - 1) * kItemGap) : 0;
+        const int content_h = items_h + kListPad * 2;
+        const int view_h = static_cast<int>(rc_list.bottom - rc_list.top);
+        const int max_scroll = std::max(0, content_h - view_h);
         scroll_y = std::clamp(scroll_y, 0, max_scroll);
     }
 
@@ -1054,37 +1185,16 @@ struct ProfileDialogState {
         if (pt_in_rect(x, y, rc_btn_delete)) return 5;
         if (pt_in_rect(x, y, rc_btn_close)) return 6;
         if (pt_in_rect(x, y, rc_list)) {
-            int rel_y = (y - rc_list.top - 4) + scroll_y;
+            int rel_y = (y - static_cast<int>(rc_list.top) - kListPad) + scroll_y;
             if (rel_y >= 0) {
-                int idx = rel_y / kRowH;
-                if (idx >= 0 && static_cast<size_t>(idx) < profiles.size()) {
+                int idx = rel_y / kRowStride;
+                int offset = rel_y % kRowStride;
+                if (offset < kItemH && idx >= 0 && static_cast<size_t>(idx) < profiles.size()) {
                     return 1000 + idx;
                 }
             }
         }
         return -1;
-    }
-
-    void draw_action_btn(Gdiplus::Graphics& g, const RECT& r, const std::wstring& label,
-                         bool primary, bool danger, bool disabled, bool hovered) {
-        if (disabled) {
-            fill_round_rect(g, r, 6.0f, gdip(kBgElevated));
-            stroke_round_rect(g, r, 6.0f, gdip(kBorderSubtle));
-            draw_text(g, label, r, 12.5f, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
-            return;
-        }
-        if (primary) {
-            fill_round_rect(g, r, 6.0f, gdip(hovered ? kTextSecondary : kAccent));
-            draw_text(g, label, r, 12.5f, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
-        } else if (danger) {
-            fill_round_rect(g, r, 6.0f, gdip(hovered ? kDangerBgHover : kDangerBg));
-            stroke_round_rect(g, r, 6.0f, gdip(hovered ? kDanger : kDangerBorder));
-            draw_text(g, label, r, 12.5f, false, gdip(kDangerFg), Gdiplus::StringAlignmentCenter);
-        } else {
-            fill_round_rect(g, r, 6.0f, gdip(hovered ? kBgHover : kBgControl));
-            stroke_round_rect(g, r, 6.0f, gdip(hovered ? kBorderHover : kBorderDefault));
-            draw_text(g, label, r, 12.5f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
-        }
     }
 
     void paint(HWND hwnd) {
@@ -1102,64 +1212,70 @@ struct ProfileDialogState {
             Gdiplus::SolidBrush bg(gdip(kBgSurface));
             g.FillRectangle(&bg, 0, 0, kW, kH);
 
-            Gdiplus::Pen div_pen(gdip(kBorderSubtle), 1.0f);
-            g.DrawLine(&div_pen, 0, kHeaderH, kW, kHeaderH);
-
-            RECT rc_title{18, 0, kW - 50, kHeaderH};
-            draw_text(g, I18n::w("profiles"), rc_title, 13.5f, true, gdip(kTextPrimary));
+            // Header (no divider line)
+            draw_text(g, I18n::w("profiles"), rc_title, 15.0f, true, gdip(kTextPrimary));
             draw_close_button(g, rc_close, hover_id == 0, close_pressed);
 
-            // List container
-            fill_round_rect(g, rc_list, 10.0f, gdip(kBgElevated));
-            stroke_round_rect(g, rc_list, 10.0f, gdip(kBorderCard));
+            // List container (#09090B bg, 1px #1E1E22 border, 10px radius, 6px padding)
+            fill_round_rect(g, rc_list, 10.0f, gdip(kBgBase));
+            stroke_round_rect(g, rc_list, 10.0f, gdip(kBorderSubtle));
 
             const std::wstring active_fn = active_filename();
-            g.SetClip(Gdiplus::Rect(rc_list.left + 2, rc_list.top + 2,
-                                    rc_list.right - rc_list.left - 4,
-                                    rc_list.bottom - rc_list.top - 4));
+            g.SetClip(Gdiplus::Rect(static_cast<int>(rc_list.left) + 2,
+                                    static_cast<int>(rc_list.top) + 2,
+                                    static_cast<int>(rc_list.right - rc_list.left) - 4,
+                                    static_cast<int>(rc_list.bottom - rc_list.top) - 4));
             for (size_t i = 0; i < profiles.size(); ++i) {
-                int ry = rc_list.top + 4 + static_cast<int>(i) * kRowH - scroll_y;
-                if (ry + kRowH < rc_list.top || ry > rc_list.bottom) continue;
+                int ry = static_cast<int>(rc_list.top) + kListPad + static_cast<int>(i) * kRowStride - scroll_y;
+                if (ry + kItemH < static_cast<int>(rc_list.top) || ry > static_cast<int>(rc_list.bottom)) continue;
 
-                RECT row_rc{rc_list.left + 6, ry + 2, rc_list.right - 6, ry + kRowH - 2};
+                RECT row_rc{rc_list.left + kListPad, ry, rc_list.right - kListPad, ry + kItemH};
                 const bool is_sel = (static_cast<int>(i) == selected_idx);
                 const bool is_hov = (hover_id == 1000 + static_cast<int>(i));
                 const bool is_active = (profiles[i].filename == active_fn);
 
+                COLORREF item_bg = kBgSurface;
+                COLORREF item_bd = kBorderSubtle;
+                COLORREF item_fg = kTextMuted;
                 if (is_sel) {
-                    fill_round_rect(g, row_rc, 6.0f, gdip(kBgHover));
-                    stroke_round_rect(g, row_rc, 6.0f, gdip(kBorderStrong));
-                    RECT bar{row_rc.left + 2, row_rc.top + 7, row_rc.left + 5, row_rc.bottom - 7};
-                    fill_round_rect(g, bar, 1.5f, gdip(kAccent));
+                    item_bg = kBgHover;
+                    item_bd = kBorderFocus;
+                    item_fg = kTextPrimary;
                 } else if (is_hov) {
-                    fill_round_rect(g, row_rc, 6.0f, gdip(kBgControl));
+                    item_bg = kBgControl;
+                    item_bd = kBorderStrong;
+                    item_fg = kTextPrimary;
                 }
+                fill_round_rect(g, row_rc, 8.0f, gdip(item_bg));
+                stroke_round_rect(g, row_rc, 8.0f, gdip(item_bd));
 
-                RECT txt_rc{row_rc.left + 14, row_rc.top, row_rc.right - 76, row_rc.bottom};
-                draw_text(g, profiles[i].stem, txt_rc, 13.0f, is_sel || is_active,
-                          gdip(is_sel ? kTextPrimary : kTextSecondary));
-
-                if (is_active) {
-                    RECT badge{row_rc.right - 64, row_rc.top + 7, row_rc.right - 10, row_rc.bottom - 7};
-                    fill_round_rect(g, badge, 4.0f, gdip(kAccent));
-                    draw_text(g, I18n::is_zh() ? L"当前" : L"Active", badge, 10.5f, true,
-                              gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
-                }
+                RECT txt_rc{row_rc.left + 12, row_rc.top, row_rc.right - 12, row_rc.bottom};
+                const std::wstring display = is_active ? (L"\x25CF  " + profiles[i].stem) : profiles[i].stem;
+                draw_text(g, display, txt_rc, 13.0f, is_active, gdip(item_fg));
             }
             g.ResetClip();
 
-            // Action buttons
+            // Action toolbar: New / Apply / Delete (8.0f radius)
             const bool has_sel = (selected_idx >= 0 && static_cast<size_t>(selected_idx) < profiles.size());
             const bool can_del = has_sel && profiles.size() > 1;
-            draw_action_btn(g, rc_btn_apply, I18n::w("apply"), true, false, !has_sel, hover_id == 1);
-            draw_action_btn(g, rc_btn_new, I18n::w("create_new"), false, false, false, hover_id == 2);
-            draw_action_btn(g, rc_btn_import, I18n::w("import_profile"), false, false, false, hover_id == 3);
-            draw_action_btn(g, rc_btn_export, I18n::w("export_profile"), false, false, !has_sel, hover_id == 4);
-            draw_action_btn(g, rc_btn_delete, I18n::w("delete"), false, true, !can_del, hover_id == 5);
-            draw_action_btn(g, rc_btn_close, I18n::w("close"), false, false, false, hover_id == 6);
+            draw_secondary_button(g, rc_btn_new, I18n::w("create_new"), 8.0f,
+                                  hover_id == 2, pressed_id == 2 && hover_id == 2, false, 12.5f);
+            draw_secondary_button(g, rc_btn_apply, I18n::w("apply"), 8.0f,
+                                  hover_id == 1, pressed_id == 1 && hover_id == 1, !has_sel, 12.5f);
+            draw_danger_button(g, rc_btn_delete, I18n::w("delete"), 8.0f,
+                               hover_id == 5, pressed_id == 5 && hover_id == 5, !can_del, 12.5f);
 
-            RECT rc_all{0, 0, kW, kH};
-            stroke_round_rect(g, rc_all, 8.0f, gdip(kBorderCard));
+            // Footer divider
+            Gdiplus::Pen footer_div(gdip(kBorderCard), 1.0f);
+            g.DrawLine(&footer_div, kMarginX, footer_div_y, kW - kMarginX, footer_div_y);
+
+            // Single-row footer: Import + Export (6.0f radius) left, primary white Close (8.0f radius) right
+            draw_secondary_button(g, rc_btn_import, I18n::w("import_profile"), 6.0f,
+                                  hover_id == 3, pressed_id == 3 && hover_id == 3, false, 12.0f);
+            draw_secondary_button(g, rc_btn_export, I18n::w("export_profile"), 6.0f,
+                                  hover_id == 4, pressed_id == 4 && hover_id == 4, !has_sel, 12.0f);
+            draw_primary_button(g, rc_btn_close, I18n::w("close"), 8.0f,
+                                hover_id == 6, pressed_id == 6 && hover_id == 6, 12.5f);
         }
 
         BitBlt(hdc, 0, 0, kW, kH, mem, 0, 0, SRCCOPY);
@@ -1197,7 +1313,7 @@ LRESULT CALLBACK profile_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             return 0;
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-            st->scroll_y -= (delta / WHEEL_DELTA) * ProfileDialogState::kRowH;
+            st->scroll_y -= (delta / WHEEL_DELTA) * ProfileDialogState::kRowStride;
             st->clamp_scroll();
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -1245,7 +1361,11 @@ LRESULT CALLBACK profile_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
-            if (id < 0 && y < ProfileDialogState::kHeaderH) {
+            if (id >= 0) {
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (y < ProfileDialogState::kHeaderDragH) {
                 ReleaseCapture();
                 SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
                 return 0;
@@ -1368,7 +1488,7 @@ AddKeyResult show_add_key_dialog(HWND parent) {
     AddKeyDialogState state;
     POINT pt = center_on_parent(parent, AddKeyDialogState::kW, AddKeyDialogState::kH);
     HWND hwnd = CreateWindowExW(
-        WS_EX_DLGMODALFRAME,
+        0,
         kCls, L"",
         WS_POPUP | WS_CLIPCHILDREN,
         pt.x, pt.y, AddKeyDialogState::kW, AddKeyDialogState::kH,
@@ -1391,7 +1511,7 @@ bool show_settings_dialog(HWND parent,
     SettingsDialogState state(base_dir, cfg, std::move(on_changed));
     POINT pt = center_on_parent(parent, SettingsDialogState::kW, state.height);
     HWND hwnd = CreateWindowExW(
-        WS_EX_DLGMODALFRAME,
+        0,
         kCls, L"",
         WS_POPUP | WS_CLIPCHILDREN,
         pt.x, pt.y, SettingsDialogState::kW, state.height,
@@ -1413,7 +1533,7 @@ bool show_profile_dialog(HWND parent,
     ProfileDialogState state(base_dir, cfg);
     POINT pt = center_on_parent(parent, ProfileDialogState::kW, ProfileDialogState::kH);
     HWND hwnd = CreateWindowExW(
-        WS_EX_DLGMODALFRAME,
+        0,
         kCls, L"",
         WS_POPUP | WS_CLIPCHILDREN,
         pt.x, pt.y, ProfileDialogState::kW, ProfileDialogState::kH,

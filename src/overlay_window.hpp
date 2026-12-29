@@ -24,6 +24,10 @@ namespace mercy {
 struct KeyVisualState {
     bool pressed = false;
     float scale = 1.0f;
+    float anim_start_scale = 1.0f;
+    float anim_target_scale = 1.0f;
+    std::chrono::steady_clock::time_point anim_start_time{};
+    bool animating = false;
     std::wstring label_wide;
 };
 

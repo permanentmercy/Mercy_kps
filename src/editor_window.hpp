@@ -96,6 +96,7 @@ private:
     void sync_listener_hook();
     KeyItem* primary_selected_key();
     const KeyItem* primary_selected_key() const;
+    bool is_inspector_visible() const { return inspector_open_ && !selected_indices_.empty(); }
 
     std::filesystem::path base_dir_;
     AppConfig& cfg_;
