@@ -48,6 +48,10 @@ class KeyWidget(QWidget):
         self._spectrum_engine: SpectrumEngine | None = None
         self._connected_mode = None
         self._audio_error_logged = False
+        self._audio_capture = None
+        self._viz_device_name = None
+        self._pcm_buf = None
+        self._viz_drawn_idle = False
 
         if not self.is_preview:
             key_type = self.cfg.get("key_type", "normal")
@@ -72,7 +76,9 @@ class KeyWidget(QWidget):
                     self._viz_timer.start(16)  # 60 FPS smooth physics
                     if self.cfg.get("viz_source", "kps") == "audio":
                         from core.audio_capture import AudioCapture
-                        AudioCapture.instance().start(self.cfg.get("viz_device_name"))
+                        self._audio_capture = AudioCapture.instance()
+                        self._viz_device_name = self.cfg.get("viz_device_name")
+                        self._audio_capture.start(self._viz_device_name)
 
     def cleanup(self):
         if self._kps_timer:
@@ -146,10 +152,21 @@ class KeyWidget(QWidget):
         if source == "audio":
             pcm, sr = None, 48000
             try:
-                from core.audio_capture import AudioCapture
-                ac = AudioCapture.instance()
-                ac.start(self.cfg.get("viz_device_name"))
-                pcm, sr = ac.get_pcm_frame()
+                if self._audio_capture is None:
+                    from core.audio_capture import AudioCapture
+                    self._audio_capture = AudioCapture.instance()
+                dev_name = self.cfg.get("viz_device_name")
+                if self._viz_device_name != dev_name:
+                    self._viz_device_name = dev_name
+                    self._audio_capture.start(dev_name)
+                if self._pcm_buf is None:
+                    try:
+                        import numpy as np
+                        self._pcm_buf = np.zeros(self._audio_capture.FFT_SIZE, dtype=np.float32)
+                    except ImportError:
+                        self._pcm_buf = False
+                out_buf = self._pcm_buf if self._pcm_buf is not False else None
+                pcm, sr = self._audio_capture.get_pcm_frame(out=out_buf)
                 self._audio_error_logged = False
             except Exception as exc:
                 if not self._audio_error_logged:
@@ -165,6 +182,13 @@ class KeyWidget(QWidget):
                 self._click_timestamps, now, n_bars, smoothing=smoothing, monstercat=monstercat
             )
 
+        is_idle = (
+            all(v <= 1e-4 for v in self._viz_bars)
+            and all(v <= 1e-4 for v in self._viz_peaks)
+        )
+        if is_idle and self._viz_drawn_idle:
+            return
+        self._viz_drawn_idle = is_idle
         self.update()
 
     def _check_value_update(self):

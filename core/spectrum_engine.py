@@ -31,7 +31,11 @@ class SpectrumEngine:
         self._sample_rate = 0
         self._fft_size = 0
         self._window = None
-        self._band_edges = None  # list of (lo_bin_float, hi_bin_float, eq_gain)
+        self._windowed_buf = None
+        self._band_plan = None  # list of (is_subbin, idx0, idx1_or_frac, eq_gain)
+        self._kps_n_samples = 0
+        self._kps_window = None
+        self._kps_sig = None
 
         # CAVA autosens & physics state
         self._sens = 12.0
@@ -58,7 +62,7 @@ class SpectrumEngine:
             self._n_bars == n_bars
             and self._fft_size == fft_size
             and self._sample_rate == sample_rate
-            and self._band_edges is not None
+            and self._band_plan is not None
         ):
             return
 
@@ -67,13 +71,15 @@ class SpectrumEngine:
         self._sample_rate = sample_rate
         if _HAS_NUMPY:
             self._window = np.hanning(fft_size).astype(np.float32)
+            self._windowed_buf = np.empty(fft_size, dtype=np.float32)
 
         f_min = self.LOWER_CUTOFF_HZ
         f_max = min(self.UPPER_CUTOFF_HZ, sample_rate * 0.46)
         ratio = f_max / f_min
         bin_hz = sample_rate / float(fft_size)
+        max_idx = fft_size // 2
 
-        edges = []
+        plan = []
         for i in range(n_bars):
             f_lo = f_min * (ratio ** (i / float(n_bars)))
             f_hi = f_min * (ratio ** ((i + 1) / float(n_bars)))
@@ -82,9 +88,19 @@ class SpectrumEngine:
             # Pink-noise + perceptual treble compensation (CAVA eq curve)
             # Boosts mids/highs gently so treble isn't drowned out by bass
             eq_gain = ((f_mid / 120.0) ** 0.42) * 0.85
-            edges.append((f_lo / bin_hz, f_hi / bin_hz, eq_gain))
+            lo_f = f_lo / bin_hz
+            hi_f = f_hi / bin_hz
+            if hi_f - lo_f < 1.0:
+                mid_f = 0.5 * (lo_f + hi_f)
+                idx0 = max(1, min(max_idx - 1, int(mid_f)))
+                frac = mid_f - idx0
+                plan.append((True, idx0, frac, eq_gain))
+            else:
+                i0 = max(1, min(max_idx, int(math.floor(lo_f))))
+                i1 = max(i0 + 1, min(max_idx + 1, int(math.ceil(hi_f))))
+                plan.append((False, i0, i1, eq_gain))
 
-        self._band_edges = edges
+        self._band_plan = plan
         self._ensure_state(n_bars)
 
     def process_pcm(
@@ -105,25 +121,17 @@ class SpectrumEngine:
             fft_size = len(pcm)
             self._ensure_plan(n_bars, fft_size, sample_rate)
 
-            # 1. Hann window + rFFT magnitude
-            windowed = pcm * self._window
-            mag = np.abs(np.fft.rfft(windowed)) * (2.0 / fft_size)
-            max_idx = len(mag) - 1
+            # 1. Hann window + rFFT magnitude (reusing pre-allocated buffer)
+            np.multiply(pcm, self._window, out=self._windowed_buf)
+            mag = np.abs(np.fft.rfft(self._windowed_buf)) * (2.0 / fft_size)
 
-            # 2. Logarithmic band extraction with sub-bin interpolation
+            # 2. Logarithmic band extraction with precomputed indices
             raw_bands = []
-            for lo_f, hi_f, eq_gain in self._band_edges:
-                if hi_f - lo_f < 1.0:
-                    # Sub-bin linear interpolation for crisp low-bass bars
-                    mid_f = 0.5 * (lo_f + hi_f)
-                    idx0 = max(1, min(max_idx - 1, int(mid_f)))
-                    frac = mid_f - idx0
-                    val = float(mag[idx0] * (1.0 - frac) + mag[idx0 + 1] * frac)
+            for is_subbin, a, b, eq_gain in self._band_plan:
+                if is_subbin:
+                    val = float(mag[a] * (1.0 - b) + mag[a + 1] * b)
                 else:
-                    i0 = max(1, min(max_idx, int(math.floor(lo_f))))
-                    i1 = max(i0 + 1, min(max_idx + 1, int(math.ceil(hi_f))))
-                    band_slice = mag[i0:i1]
-                    # RMS energy (matches audioMotion-analyzer acoustic energy)
+                    band_slice = mag[a:b]
                     val = float(np.sqrt(np.mean(band_slice * band_slice)))
                 raw_bands.append(val * eq_gain)
 
@@ -168,13 +176,17 @@ class SpectrumEngine:
         elif _HAS_NUMPY:
             sample_rate = 256
             n_samples = int(window * sample_rate)
-            sig = np.zeros(n_samples, dtype=np.float32)
+            if self._kps_n_samples != n_samples or self._kps_window is None or self._kps_sig is None:
+                self._kps_n_samples = n_samples
+                self._kps_window = np.hanning(n_samples).astype(np.float32)
+                self._kps_sig = np.zeros(n_samples, dtype=np.float32)
+            sig = self._kps_sig
+            sig.fill(0.0)
             for t in recent:
                 idx = int((now - t) * sample_rate)
                 if 0 <= idx < n_samples:
                     sig[n_samples - 1 - idx] += 1.0
-            win = np.hanning(n_samples).astype(np.float32)
-            spec = np.abs(np.fft.rfft(sig * win))[1:]
+            spec = np.abs(np.fft.rfft(sig * self._kps_window))[1:]
             usable = max(1, len(spec) // 2)
             spec = spec[:usable]
             kps_scale = min(1.0, len(recent) / 14.0)

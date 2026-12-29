@@ -5,6 +5,7 @@ stay decoupled from key surface, counter, and audio-visualizer drawing.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 from typing import Any
 
@@ -81,6 +82,18 @@ def paint_key_frame(
     return border_w, radius
 
 
+@lru_cache(maxsize=256)
+def _fit_counter_font_size(val: str, target_w: int, base_size: int, font_bold: bool) -> int:
+    font = Theme.ui_font(base_size, bold=font_bold)
+    c_size = base_size
+    while c_size > 4:
+        font.setPointSize(c_size)
+        if QFontMetricsF(font).horizontalAdvance(val) <= target_w:
+            break
+        c_size -= 1
+    return c_size
+
+
 def paint_key_text(
     p: QPainter,
     cfg: dict[str, Any],
@@ -122,17 +135,12 @@ def paint_key_text(
             c_size = max(4, int(c_size * scale_x))
             cox = int(cox * scale_x)
 
-        font.setPointSize(c_size)
         if cfg.get("counter_autofit", False):
             margin = int(8 * scale_x) if is_preview else 8
-            target_w = max(4, w - margin)
-            while c_size > 4:
-                font.setPointSize(c_size)
-                if QFontMetricsF(font).horizontalAdvance(val) <= target_w:
-                    break
-                c_size -= 1
-            font.setPointSize(c_size)
+            target_w = int(max(4, w - margin))
+            c_size = _fit_counter_font_size(val, target_w, c_size, bool(cfg.get("font_bold", True)))
 
+        font.setPointSize(c_size)
         p.setFont(font)
         p.drawText(QRectF(cox, coy, w, h), Qt.AlignmentFlag.AlignCenter, val)
     else:
@@ -319,6 +327,7 @@ def _paint_bars(p, bars, peaks, margin, h, draw_w, draw_h, max_h_pct, gap, show_
     total_gap = gap * (actual_n - 1)
     bar_w = max(1.5, (draw_w - total_gap) / actual_n)
     cap_h = max(2.0, min(3.5, draw_h * 0.045))
+    grad = QLinearGradient(0, 0, 0, 1)
     p.setPen(Qt.PenStyle.NoPen)
 
     for i, height_ratio in enumerate(bars):
@@ -330,7 +339,8 @@ def _paint_bars(p, bars, peaks, margin, h, draw_w, draw_h, max_h_pct, gap, show_
         r, g, b, a = color_at(t)
 
         if bar_h > 0.5:
-            grad = QLinearGradient(x, y, x, y + bar_h)
+            grad.setStart(x, y)
+            grad.setFinalStop(x, y + bar_h)
             grad.setColorAt(0.0, QColor(min(255, r + 45), min(255, g + 45), min(255, b + 45), a))
             grad.setColorAt(
                 1.0,

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from PyQt6.QtWidgets import QWidget
 from PyQt6.QtGui import QPainter, QColor
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QRect, QTimer
 from core.events import events
 from core.config_manager import ConfigManager
 from core.coordinate_utils import key_display_rect
@@ -31,6 +31,7 @@ class RainOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         self._bars: list[RainBar] = []
+        self._prev_dirty_rect: QRect | None = None
         self._cfg = ConfigManager.load()
         self._rain_cfg = self._cfg.get("rain", {})
 
@@ -39,8 +40,6 @@ class RainOverlay(QWidget):
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
-        if self._rain_cfg.get("enabled", True):
-            self._timer.start(16)
 
     def cleanup(self):
         self._timer.stop()
@@ -53,16 +52,18 @@ class RainOverlay(QWidget):
         except (TypeError, RuntimeError):
             pass
         self._bars.clear()
+        self._prev_dirty_rect = None
 
     def reload_config(self):
         self._cfg = ConfigManager.load()
         self._rain_cfg = self._cfg.get("rain", {})
         if self._rain_cfg.get("enabled", True):
-            if not self._timer.isActive():
+            if self._bars and not self._timer.isActive():
                 self._timer.start(16)
         else:
             self._timer.stop()
             self._bars.clear()
+            self._prev_dirty_rect = None
             self.update()
 
     def _get_matching_keys(self, key_code: str) -> list[dict]:
@@ -111,14 +112,41 @@ class RainOverlay(QWidget):
                 border_width=key_cfg.get("border_width", 2),
             )
             self._bars.append(bar)
+            if not self._timer.isActive():
+                self._timer.start(16)
 
     def _on_key_release(self, key_code: str):
         for bar in self._bars:
             if bar.growing and key_code_matches(bar.key_code, key_code):
                 bar.growing = False
 
+    def _bars_bounding_rect(self) -> QRect | None:
+        if not self._bars:
+            return None
+        min_x = None
+        min_y = None
+        max_x = None
+        max_y = None
+        for bar in self._bars:
+            pad = max(2, int(bar.border_width) + 2)
+            x1 = int(bar.cx - bar.width / 2) - pad
+            x2 = int(bar.cx + bar.width / 2) + pad
+            y1 = int(bar.bottom_y - bar.border_width - bar.height) - pad
+            y2 = int(bar.bottom_y) + pad
+            min_x = x1 if min_x is None else min(min_x, x1)
+            min_y = y1 if min_y is None else min(min_y, y1)
+            max_x = x2 if max_x is None else max(max_x, x2)
+            max_y = y2 if max_y is None else max(max_y, y2)
+        return QRect(min_x, min_y, max(1, max_x - min_x + 1), max(1, max_y - min_y + 1))
+
     def _tick(self):
         if not self._bars:
+            if self._timer.isActive():
+                self._timer.stop()
+            if self._prev_dirty_rect is not None:
+                dirty = self._prev_dirty_rect
+                self._prev_dirty_rect = None
+                self.update(dirty)
             return
         speed = self._rain_cfg.get("speed_up", 6)
         grow_speed = self._rain_cfg.get("grow_speed", 6)
@@ -126,6 +154,7 @@ class RainOverlay(QWidget):
         fade_enabled = self._rain_cfg.get("fade_enabled", True)
         max_bar_height = max(400, self.height() + 200)
 
+        prev_rect = self._prev_dirty_rect
         alive = []
         for bar in self._bars:
             if bar.growing:
@@ -140,7 +169,16 @@ class RainOverlay(QWidget):
                 if not ((fade_enabled and bar.opacity <= 0.0) or bar.bottom_y < 0):
                     alive.append(bar)
         self._bars = alive
-        self.update()
+        curr_rect = self._bars_bounding_rect()
+        self._prev_dirty_rect = curr_rect
+        if not self._bars:
+            self._timer.stop()
+        if prev_rect is not None and curr_rect is not None:
+            self.update(prev_rect.united(curr_rect))
+        elif curr_rect is not None:
+            self.update(curr_rect)
+        elif prev_rect is not None:
+            self.update(prev_rect)
 
     def paintEvent(self, _):
         if not self._bars:
