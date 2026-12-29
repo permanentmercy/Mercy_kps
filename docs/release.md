@@ -19,18 +19,18 @@
 不修改任何文件、不创建提交或标签，仅校验版本号、规范门禁与 Release Notes 预览：
 
 ```powershell
-python scripts/release.py prepare 2.1.0 --dry-run
+python scripts/release.py prepare 2.2.0 --summary "完善 CI 行为测试、错误日志审计与发布版本说明" --dry-run
 ```
 
 ### 2. 正式准备并推送标签触发自动发布
 
-自动执行规范门禁与单元测试 → 同步 `pyproject.toml` 与 `core/version.py` → 将 `CHANGELOG.md` 的 `Unreleased` 切分为 `## [2.1.0] - YYYY-MM-DD` → 提交 `chore(release): release v2.1.0` → 创建附注标签 `v2.1.0` → 推送分支与标签到 `origin`：
+自动执行规范门禁与单元测试 → 同步 `pyproject.toml` 与 `core/version.py` → 将版本概述（`--summary`）与 `CHANGELOG.md` 的 `Unreleased`（或 `--notes-file` 指定文件）切分为 `## [2.2.0] - YYYY-MM-DD` → 提交 `chore(release): release v2.2.0` → 创建携带完整版本说明的附注标签 `v2.2.0` → 推送分支与标签到 `origin`：
 
 ```powershell
-python scripts/release.py prepare 2.1.0 --push
+python scripts/release.py prepare 2.2.0 --summary "完善 CI 行为测试、错误日志审计与发布版本说明" --push
 ```
 
-> 如仅需在本地生成提交与标签、稍后手动推送，省略 `--push` 即可；非交互环境可追加 `--yes`。
+> 如仅需在本地生成提交与标签、稍后手动推送，省略 `--push` 即可；非交互环境可追加 `--yes`，也可通过 `--notes-file notes.md` 从外部文件导入版本说明。
 
 ---
 
@@ -56,6 +56,6 @@ python scripts/release.py verify release-packages
 1. **Build Windows x64 Portable**（`contents: read`）：
    - 运行 `compileall`、`scripts/check_standards.py --with-ui` 与 `unittest` 发布脚本单测。
    - 校验标签与 `pyproject.toml`、`core/version.py` 版本一致并从 `CHANGELOG.md` 提取 Release Notes。
-   - 使用 PyInstaller 构建 `MercyKPS.exe`，打包 `MercyKPS_<version>_windows_x64_portable.zip` 与 `SHA256SUMS.txt`，上传至 Actions Artifact（保留 14 天）。
+   - 使用 PyInstaller 构建 `MercyKPS.exe`，将当前版本说明写入 `RELEASE_NOTES.md` 并一并打包进 `MercyKPS_<version>_windows_x64_portable.zip`，同时生成 `SHA256SUMS.txt`，上传至 Actions Artifact（保留 14 天）。
 2. **Publish GitHub Release**（`contents: write`）：
    - 下载产物并再次复核 `SHA256SUMS.txt`，自动创建或更新对应标签的 GitHub Release 并附带便携 ZIP 与校验文件。

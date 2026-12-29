@@ -93,8 +93,15 @@ def extract_changelog_section(changelog_text: str, version: str) -> str:
     return changelog_text[start:end].strip()
 
 
-def promote_unreleased_changelog(changelog_text: str, version: str, release_date: str) -> str:
-    """Move `## [Unreleased]` content into `## [<version>] - <release_date>`."""
+def promote_unreleased_changelog(
+    changelog_text: str,
+    version: str,
+    release_date: str,
+    *,
+    summary: str = "",
+    override_notes: str = "",
+) -> str:
+    """Move `## [Unreleased]` (or override_notes) into `## [<version>] - <release_date>` with optional summary."""
     if re.search(rf"(?m)^## \[{re.escape(version)}\]", changelog_text):
         raise ValueError(f"CHANGELOG.md already contains version {version}")
 
@@ -103,19 +110,33 @@ def promote_unreleased_changelog(changelog_text: str, version: str, release_date
     if not match:
         raise ValueError("CHANGELOG.md is missing a '## [Unreleased]' section")
 
-    body = extract_changelog_section(changelog_text, "Unreleased")
-    if not body:
-        raise ValueError("CHANGELOG.md '## [Unreleased]' section is empty; write release notes first")
+    body = override_notes.strip() if override_notes.strip() else extract_changelog_section(changelog_text, "Unreleased")
+    summary_clean = summary.strip()
+    if summary_clean and body:
+        combined_body = f"{summary_clean}\n\n{body}"
+    elif summary_clean:
+        combined_body = summary_clean
+    elif body:
+        combined_body = body
+    else:
+        raise ValueError(
+            "CHANGELOG.md '## [Unreleased]' section is empty; write release notes or pass --summary / --notes-file"
+        )
 
     start = match.end()
     next_header = re.search(r"(?m)^## \[", changelog_text[start:])
     rest = changelog_text[start + next_header.start() :] if next_header else ""
 
     prefix = changelog_text[: match.start()]
-    new_block = f"## [Unreleased]\n\n## [{version}] - {release_date}\n\n{body}\n"
+    new_block = f"## [Unreleased]\n\n## [{version}] - {release_date}\n\n{combined_body}\n"
     if rest:
         return f"{prefix}{new_block}\n{rest}"
     return f"{prefix}{new_block}"
+
+
+def format_release_notes_markdown(version: str, notes: str) -> str:
+    """Format standalone RELEASE_NOTES.md content for portable archives and artifacts."""
+    return f"# MercyKPS v{version}\n\n{notes.strip()}\n"
 
 
 def sha256_file(path: Path) -> str:
@@ -194,8 +215,9 @@ def _ensure_tag_absent(tag: str) -> None:
 
 
 def _run_pre_release_checks() -> None:
-    _run([sys.executable, "-m", "compileall", "-q", "main.py", "core", "widgets", "windows", "scripts"])
-    _run([sys.executable, "scripts/check_standards.py", "--with-ui"])
+    _run([sys.executable, "-m", "compileall", "-q", "main.py", "core", "widgets", "windows", "scripts", "tests"])
+    _run([sys.executable, "scripts/check_standards.py", "--with-ui", "--audit-errors"])
+    _run([sys.executable, "-m", "unittest", "discover", "-s", "tests"])
     _run([sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests"])
 
 
@@ -217,7 +239,23 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     _ensure_tag_absent(tag)
 
     changelog_text = CHANGELOG_PATH.read_text(encoding="utf-8")
-    updated_changelog = promote_unreleased_changelog(changelog_text, new_ver, today)
+    override_notes = ""
+    if args.notes_file:
+        override_notes = Path(args.notes_file).read_text(encoding="utf-8").strip()
+
+    summary = (args.summary or "").strip()
+    if not summary and not args.yes and not args.dry_run:
+        entered = input("Version summary (optional, press Enter to skip): ").strip()
+        if entered:
+            summary = entered
+
+    updated_changelog = promote_unreleased_changelog(
+        changelog_text,
+        new_ver,
+        today,
+        summary=summary,
+        override_notes=override_notes,
+    )
     notes = extract_changelog_section(updated_changelog, new_ver)
 
     if not args.skip_checks:
@@ -249,7 +287,8 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     print(f"[4/4] Creating commit and tag {tag}...")
     _run(["git", "add", "pyproject.toml", "core/version.py", "CHANGELOG.md"])
     _run(["git", "commit", "-m", f"chore(release): release {tag}"])
-    _run(["git", "tag", "-a", tag, "-m", f"Release {tag}"])
+    tag_message = f"Release {tag}\n\n{notes}"
+    _run(["git", "tag", "-a", tag, "-m", tag_message])
 
     if args.push:
         branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture=True).stdout.strip()
@@ -334,8 +373,17 @@ def cmd_package(args: argparse.Namespace) -> int:
 
     zip_name = f"MercyKPS_{ver}_windows_x64_portable.zip"
     zip_path = out_dir / zip_name
+    changelog_text = CHANGELOG_PATH.read_text(encoding="utf-8")
+    notes = extract_changelog_section(changelog_text, ver)
+    if not notes:
+        raise ValueError(f"Release notes for {ver} in CHANGELOG.md are empty")
+    release_notes_md = format_release_notes_markdown(ver, notes)
+    notes_out_path = out_dir / "RELEASE_NOTES.md"
+    notes_out_path.write_text(release_notes_md, encoding="utf-8")
+
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         zf.write(exe_path, arcname=f"MercyKPS/{exe_name}")
+        zf.writestr("MercyKPS/RELEASE_NOTES.md", release_notes_md)
         for doc_name in ("README.md", "LICENSE", "CHANGELOG.md"):
             doc_path = ROOT / doc_name
             if doc_path.exists():
@@ -362,6 +410,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_prep = sub.add_parser("prepare", help="Validate, bump version, update CHANGELOG, commit & tag")
     p_prep.add_argument("version", help="Target SemVer version (e.g. 2.1.0)")
+    p_prep.add_argument("--summary", default="", help="One-paragraph version overview inserted at top of release notes")
+    p_prep.add_argument("--notes-file", default="", help="Optional Markdown file supplying release notes body")
     p_prep.add_argument("--dry-run", action="store_true", help="Preview release plan without writing files")
     p_prep.add_argument("--yes", action="store_true", help="Skip interactive confirmation")
     p_prep.add_argument("--push", action="store_true", help="Push branch and tag to origin after tagging")

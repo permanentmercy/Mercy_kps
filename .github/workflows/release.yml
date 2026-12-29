@@ -48,11 +48,11 @@ jobs:
           python scripts/check_standards.py --with-ui
           python -m unittest discover -s scripts/tests
 
-      - name: Validate version and extract release notes
-        run: python scripts/release.py notes $env:RELEASE_TAG .local/release-notes.md
-
       - name: Build Windows portable package and checksums
         run: python scripts/release.py package $env:RELEASE_TAG --out-dir .local/release-out --clean-out
+
+      - name: Validate version and extract release notes
+        run: python scripts/release.py notes $env:RELEASE_TAG .local/release-out/release-notes.md
 
       - name: Verify package checksums
         run: python scripts/release.py verify .local/release-out
@@ -61,9 +61,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mercy-kps-windows-x64
-          path: |
-            .local/release-notes.md
-            .local/release-out/*
+          path: .local/release-out
           retention-days: 14
 
   publish_release:
