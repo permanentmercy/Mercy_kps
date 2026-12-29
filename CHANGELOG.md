@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-30
+
+![MercyKPS v2.3.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.3.0/docs/release-banner.png)
+
+新增浮窗鼠标穿透锁定、鼠标五键监听与 Windows 安装版发布。
+
+### 新增
+
+- 新增浮窗鼠标穿透 / 锁定模式（Click-Through），支持侧边栏与系统托盘一键切换并持久化保存。
+- 新增鼠标五键（左键 / 右键 / 中键 / 侧键 1 / 侧键 2）全局监听与快捷添加，无缝复用高亮、计数、KPS 与键雨特效。
+- 发布流水线新增 Windows 安装版（Inno Setup `MercyKPS_<版本>_windows_x64_setup.exe`），与便携 ZIP 一起校验 SHA-256 并发布。
+
+### 修复
+
+- 修复 Release 说明正文自动嵌入对应版本头图链接的问题。
+
 ## [2.2.0] - 2026-12-30
 
 ![MercyKPS v2.2.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.2.0/docs/release-banner.png)
