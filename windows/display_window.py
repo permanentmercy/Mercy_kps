@@ -6,11 +6,11 @@ from core.config_manager import ConfigManager
 from core.coordinate_utils import get_display_window_mapped_size, key_display_rect
 from core.logger import get_logger
 from core.window_utils import clamp_to_screens
-
-logger = get_logger("display_window")
 from core.events import events
 from widgets.key_widget import KeyWidget
 from widgets.rain_overlay import RainOverlay
+
+logger = get_logger("display_window")
 
 _GWL_EXSTYLE = -20
 _WS_EX_NOACTIVATE = 0x08000000

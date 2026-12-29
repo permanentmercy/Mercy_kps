@@ -76,6 +76,8 @@ def write_versions(version: str, root: Path = ROOT) -> None:
     updated_ver, count_ver = VERSION_PY_RE.subn(f'__version__ = "{version}"', version_py, count=1)
     if count_ver != 1:
         raise RuntimeError("Failed to update __version__ in core/version.py")
+    if not updated_ver.endswith("\n"):
+        updated_ver += "\n"
     version_py_path.write_text(updated_ver, encoding="utf-8")
 
 

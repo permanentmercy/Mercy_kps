@@ -6,7 +6,6 @@ from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QMouseEvent, QLinearGrad
 from PyQt6.QtCore import Qt, QRectF, QPointF, QPropertyAnimation, QEasingCurve, pyqtProperty, QTimer
 from core.events import events
 from core.config_manager import ConfigManager
-from core.coordinate_utils import get_display_window_mapped_size
 from core.key_listener import key_code_matches
 from core.spectrum_engine import SpectrumEngine
 from core.i18n import Trans

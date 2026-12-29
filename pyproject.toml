@@ -22,14 +22,10 @@ select = [
   "E",    # pycodestyle errors
   "F",    # pyflakes (unused imports, undefined names)
   "W",    # pycodestyle warnings
-  "I",    # isort import sorting
-  "UP",   # pyupgrade modern Python 3.10+ syntax
   "B",    # flake8-bugbear
-  "SIM",  # flake8-simplify
 ]
 ignore = [
   "E501",   # long strings / QSS / translation lines handled pragmatically
-  "SIM105", # contextlib.suppress vs explicit try/except
 ]
 
 [tool.ruff.lint.isort]

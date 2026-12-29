@@ -36,7 +36,7 @@ jobs:
         run: python -m compileall -q main.py core widgets windows scripts tests
 
       - name: Run Ruff lint check
-        run: ruff check --select E,F,W,B main.py core widgets windows scripts tests
+        run: ruff check main.py core widgets windows scripts tests
 
       - name: Run static standards gate & error-logging audit
         run: python scripts/check_standards.py --audit-errors

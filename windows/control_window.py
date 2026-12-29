@@ -1,6 +1,6 @@
 import copy
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QSplitter, QDialog, QApplication, QLineEdit, QTextEdit
+    QWidget, QVBoxLayout, QFrame, QSplitter, QDialog, QApplication, QLineEdit, QTextEdit
 )
 from PyQt6.QtCore import Qt, QEvent, QTimer
 from PyQt6.QtGui import QGuiApplication, QCursor
