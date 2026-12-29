@@ -65,17 +65,24 @@ class ReleaseScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "core").mkdir()
+            (root / "native").mkdir()
             (root / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "2.0.0"\n', encoding="utf-8")
             (root / "core" / "version.py").write_text('__version__ = "2.0.0"\n', encoding="utf-8")
+            (root / "native" / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\nproject(MercyKPS_Native VERSION 2.0.0 LANGUAGES CXX)\n",
+                encoding="utf-8",
+            )
 
             self.assertEqual(release.read_versions(root), {
                 "pyproject.toml": "2.0.0",
                 "core/version.py": "2.0.0",
+                "native/CMakeLists.txt": "2.0.0",
             })
             release.write_versions("2.1.0", root)
             self.assertEqual(release.read_versions(root), {
                 "pyproject.toml": "2.1.0",
                 "core/version.py": "2.1.0",
+                "native/CMakeLists.txt": "2.1.0",
             })
 
             artifact = root / "sample.zip"

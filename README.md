@@ -8,7 +8,7 @@
 
 ### 项目概述
 
-**MercyKPS** 是一款面向 Windows 桌面的 Monochrome OLED 深色风格键盘按键统计、键雨特效与实时频谱可视化浮窗工具，基于 PyQt6 构建。
+**MercyKPS** 是一款面向 Windows 桌面的 Monochrome OLED 深色风格键盘按键统计、键雨特效与实时频谱可视化浮窗工具。自 **v3.0.0** 起，Windows 发布版采用 **纯原生 C++20（Win32 + GDI+ + WASAPI）** 构建，单文件可执行程序仅约 **0.55 MB**（便携 ZIP 约 **0.30 MB**），零外部运行时依赖、极低输入延迟与内存占用，并完整保留 1:1 网格编辑器、配置方案管理与音频频谱功能（仓库同时保留 Python/PyQt6 参考实现与自动化校验套件）。
 
 - **透明置顶浮窗（Display Window）**：对 OBS 捕获友好、自动隐藏任务栏图标，支持自由拖拽定位、一键锁定鼠标穿透（Click-Through）与多显示器切换。
 - **可视化编辑器（Control Window）**：1:1 网格画布、浮动属性检查器与多配置方案管理，所有修改实时同步到浮窗并自动保存。
@@ -38,7 +38,17 @@
 - **Windows 安装版**：`MercyKPS_<版本>_windows_x64_setup.exe`（自动创建开始菜单快捷方式与卸载入口）
 - **Windows 便携版**：`MercyKPS_<版本>_windows_x64_portable.zip`（解压即用）
 
-#### 方式二：从源码运行
+#### 方式二：从源码构建原生 C++20 版本
+
+需要 **Windows 10/11**、**CMake 3.20+** 与 **MSVC (Visual Studio 2022+)**。
+
+```powershell
+cmake -S native -B native/build -A x64
+cmake --build native/build --config Release
+ctest --test-dir native/build -C Release --output-on-failure
+```
+
+#### 方式三：运行 Python/PyQt6 参考实现
 
 需要 **Windows 10/11** 与 **Python 3.10+**。
 
@@ -53,7 +63,11 @@ python main.py
 
 ```text
 Mercy_kps/
-├── main.py                      # 应用入口、托盘与生命周期管理
+├── native/                      # 纯原生 C++20 发布版（Win32 + GDI+ + WASAPI，< 1 MB 单文件）
+│   ├── CMakeLists.txt           # CMake 构建与 CTest 单元测试配置
+│   ├── src/                     # 浮窗、Monochrome OLED 编辑器、弹窗、WASAPI FFT、键雨与配置
+│   └── tests/                   # 原生 C++20 核心单元测试
+├── main.py                      # Python/PyQt6 参考入口、托盘与生命周期管理
 ├── core/                        # 核心业务层（严禁反向依赖 widgets/windows）
 │   ├── audio_capture.py         # WASAPI Loopback 音频采集
 │   ├── config_manager.py        # 全局配置与多方案持久化（setting.json / settings/*.json）
@@ -110,7 +124,7 @@ python -m unittest discover -s scripts/tests -v
 
 ### Overview
 
-**MercyKPS** is a Monochrome OLED dark-themed key press visualizer, key rain overlay, and real-time audio/KPS spectrum widget for Windows, built with PyQt6.
+**MercyKPS** is a Monochrome OLED dark-themed key press visualizer, key rain overlay, and real-time audio/KPS spectrum widget for Windows. Starting with **v3.0.0**, official Windows releases are built in **pure native C++20 (Win32 + GDI+ + WASAPI)** as a **~0.55 MB** single-file executable (~0.30 MB portable ZIP) with zero external runtime dependencies, full 1:1 visual editor parity, and ultra-low input latency.
 
 - **Display Window**: Transparent always-on-top overlay (OBS-friendly, hidden from the Windows taskbar) with drag positioning and multi-monitor support.
 - **Control Window**: Visual 1:1 grid editor with a floating property inspector and multi-profile management; changes sync live and auto-save.

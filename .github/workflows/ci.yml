@@ -66,3 +66,30 @@ jobs:
 
       - name: Run full standards gate with UI smoke
         run: python scripts/check_standards.py --with-ui
+
+  build_and_test_native_cpp:
+    name: Windows Native C++20 Build & Tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure native C++20 project
+        run: cmake -S native -B native/build -A x64
+
+      - name: Build Release native binary and unit tests
+        run: cmake --build native/build --config Release
+
+      - name: Run native C++20 unit tests
+        run: ctest --test-dir native/build -C Release --output-on-failure
+
+      - name: Verify native binary size is under 5 MB
+        shell: pwsh
+        run: |
+          $exe = Get-Item "native/build/Release/MercyKPS.exe"
+          $mb = [math]::Round($exe.Length / 1MB, 3)
+          Write-Host "Native MercyKPS.exe size: $($exe.Length) bytes ($mb MB)"
+          if ($exe.Length -gt 5MB) {
+            throw "Native binary exceeded 5 MB limit: $mb MB"
+          }

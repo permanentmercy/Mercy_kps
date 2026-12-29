@@ -29,6 +29,8 @@ CHANGELOG_PATH = ROOT / "CHANGELOG.md"
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
 PYPROJECT_VERSION_RE = re.compile(r'(?m)^version\s*=\s*"([^"]+)"\s*$')
 VERSION_PY_RE = re.compile(r'(?m)^__version__\s*=\s*"([^"]+)"\s*$')
+CMAKE_VERSION_RE = re.compile(r"(?m)^(project\(\s*MercyKPS_Native\s+VERSION\s+)([^\s)]+)(\s+LANGUAGES\s+CXX\s*\))\s*$")
+NATIVE_MAX_EXE_BYTES = 5 * 1024 * 1024
 RELEASE_BANNER_URL_TEMPLATE = (
     "https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v{version}/docs/release-banner.png"
 )
@@ -233,10 +235,17 @@ def read_versions(root: Path = ROOT) -> dict[str, str]:
         raise RuntimeError("Could not locate version in pyproject.toml")
     if not m_ver:
         raise RuntimeError("Could not locate __version__ in core/version.py")
-    return {
+    versions = {
         "pyproject.toml": m_py.group(1),
         "core/version.py": m_ver.group(1),
     }
+    cmake_path = root / "native" / "CMakeLists.txt"
+    if cmake_path.is_file():
+        m_cm = CMAKE_VERSION_RE.search(cmake_path.read_text(encoding="utf-8"))
+        if not m_cm:
+            raise RuntimeError("Could not locate PROJECT_VERSION in native/CMakeLists.txt")
+        versions["native/CMakeLists.txt"] = m_cm.group(2)
+    return versions
 
 
 def write_versions(version: str, root: Path = ROOT) -> None:
@@ -255,6 +264,14 @@ def write_versions(version: str, root: Path = ROOT) -> None:
     if not updated_ver.endswith("\n"):
         updated_ver += "\n"
     version_py_path.write_text(updated_ver, encoding="utf-8")
+
+    cmake_path = root / "native" / "CMakeLists.txt"
+    if cmake_path.is_file():
+        cmake_text = cmake_path.read_text(encoding="utf-8")
+        updated_cm, count_cm = CMAKE_VERSION_RE.subn(rf"\g<1>{version}\g<3>", cmake_text, count=1)
+        if count_cm != 1:
+            raise RuntimeError("Failed to update version in native/CMakeLists.txt")
+        cmake_path.write_text(updated_cm, encoding="utf-8")
 
 
 def extract_changelog_section(changelog_text: str, version: str) -> str:
@@ -449,7 +466,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         print("[1/4] Skipping pre-release checks (--skip-checks)")
 
     print(f"[2/4] Release plan: {current_ver} -> {new_ver} (tag {tag}, date {today})")
-    print("Files to update: pyproject.toml, core/version.py, CHANGELOG.md, docs/release-banner.png")
+    print("Files to update: pyproject.toml, core/version.py, native/CMakeLists.txt, CHANGELOG.md, docs/release-banner.png")
     print("--- Release Notes Preview ---")
     print(notes)
     print("-----------------------------")
@@ -470,7 +487,10 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     _run([sys.executable, str(ROOT / "scripts" / "generate_release_banner.py"), "--version", new_ver])
 
     print(f"[4/4] Creating commit and tag {tag}...")
-    _run(["git", "add", "pyproject.toml", "core/version.py", "CHANGELOG.md", "docs/release-banner.png"])
+    stage_files = ["pyproject.toml", "core/version.py", "CHANGELOG.md", "docs/release-banner.png"]
+    if (ROOT / "native" / "CMakeLists.txt").is_file():
+        stage_files.append("native/CMakeLists.txt")
+    _run(["git", "add", *stage_files])
     _run(["git", "commit", "-m", f"chore(release): release {tag}"])
     tag_message = f"Release {tag}\n\n{notes}"
     _run(["git", "tag", "-a", tag, "-m", tag_message])
@@ -508,6 +528,44 @@ def cmd_notes(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_native_bundle(prebuilt_exe: str = "") -> Path:
+    """Build or stage the native C++20 single-file MercyKPS.exe into dist/MercyKPS."""
+    bundle_dir = ROOT / "dist" / "MercyKPS"
+    if bundle_dir.exists():
+        shutil.rmtree(bundle_dir)
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+
+    if prebuilt_exe:
+        exe_src = Path(prebuilt_exe)
+        if not exe_src.is_absolute():
+            exe_src = ROOT / exe_src
+    else:
+        native_build = ROOT / "native" / "build"
+        print("Building native C++20 Release binary with CMake...")
+        _run(["cmake", "-S", "native", "-B", str(native_build), "-A", "x64"])
+        _run(["cmake", "--build", str(native_build), "--config", "Release"])
+        _run(["ctest", "--test-dir", str(native_build), "-C", "Release", "--output-on-failure"])
+        candidates = (
+            native_build / "Release" / "MercyKPS.exe",
+            native_build / "MercyKPS.exe",
+        )
+        exe_src = next((p for p in candidates if p.is_file()), candidates[0])
+
+    if not exe_src.is_file():
+        raise FileNotFoundError(f"Expected native executable not found: {exe_src}")
+
+    size_bytes = exe_src.stat().st_size
+    size_mb = size_bytes / (1024 * 1024)
+    print(f"Native C++20 MercyKPS.exe size: {size_bytes:,} bytes ({size_mb:.3f} MB)")
+    if size_bytes > NATIVE_MAX_EXE_BYTES:
+        raise RuntimeError(
+            f"Native executable exceeds 5 MB budget: {size_mb:.2f} MB ({exe_src})"
+        )
+
+    shutil.copy2(exe_src, bundle_dir / "MercyKPS.exe")
+    return bundle_dir
+
+
 def cmd_package(args: argparse.Namespace) -> int:
     ver = normalize_version(args.tag)
     versions = read_versions()
@@ -524,54 +582,58 @@ def cmd_package(args: argparse.Namespace) -> int:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    dist_dir = ROOT / "dist"
-    build_dir = ROOT / "build"
-    spec_file = ROOT / "MercyKPS.spec"
-    for tmp in (dist_dir, build_dir):
-        if tmp.exists():
-            shutil.rmtree(tmp)
-    if spec_file.exists():
-        spec_file.unlink()
+    backend = getattr(args, "backend", "native")
+    if backend == "native":
+        bundle_dir = _build_native_bundle(getattr(args, "prebuilt_exe", ""))
+    else:
+        dist_dir = ROOT / "dist"
+        build_dir = ROOT / "build"
+        spec_file = ROOT / "MercyKPS.spec"
+        for tmp in (dist_dir, build_dir):
+            if tmp.exists():
+                shutil.rmtree(tmp)
+        if spec_file.exists():
+            spec_file.unlink()
 
-    data_sep = ";" if os.name == "nt" else ":"
-    icon_file = ROOT / "assets" / "icons" / "mercy_kps.ico"
-    exclude_args: list[str] = []
-    for mod in PYINSTALLER_EXCLUDES:
-        exclude_args.extend(["--exclude-module", mod])
-    pyinstaller_cmd = [
-        sys.executable,
-        "-m",
-        "PyInstaller",
-        "--noconfirm",
-        "--clean",
-        "--noupx",
-        "--optimize",
-        "1",
-        "--windowed",
-        "--onedir",
-        "--name",
-        "MercyKPS",
-        *(["--icon", str(icon_file)] if icon_file.exists() else []),
-        "--add-data",
-        f"assets{data_sep}assets",
-        *exclude_args,
-        "main.py",
-    ]
-    print("Building standalone portable directory with PyInstaller (--onedir)...")
-    _run(pyinstaller_cmd)
+        data_sep = ";" if os.name == "nt" else ":"
+        icon_file = ROOT / "assets" / "icons" / "mercy_kps.ico"
+        exclude_args: list[str] = []
+        for mod in PYINSTALLER_EXCLUDES:
+            exclude_args.extend(["--exclude-module", mod])
+        pyinstaller_cmd = [
+            sys.executable,
+            "-m",
+            "PyInstaller",
+            "--noconfirm",
+            "--clean",
+            "--noupx",
+            "--optimize",
+            "1",
+            "--windowed",
+            "--onedir",
+            "--name",
+            "MercyKPS",
+            *(["--icon", str(icon_file)] if icon_file.exists() else []),
+            "--add-data",
+            f"assets{data_sep}assets",
+            *exclude_args,
+            "main.py",
+        ]
+        print("Building standalone portable directory with PyInstaller (--onedir)...")
+        _run(pyinstaller_cmd)
 
-    exe_name = "MercyKPS.exe" if os.name == "nt" else "MercyKPS"
-    bundle_dir = dist_dir / "MercyKPS"
-    exe_path = bundle_dir / exe_name
-    if not exe_path.exists():
-        raise FileNotFoundError(f"Expected built executable not found: {exe_path}")
+        exe_name = "MercyKPS.exe" if os.name == "nt" else "MercyKPS"
+        bundle_dir = dist_dir / "MercyKPS"
+        exe_path = bundle_dir / exe_name
+        if not exe_path.exists():
+            raise FileNotFoundError(f"Expected built executable not found: {exe_path}")
 
-    before_b, after_b = prune_pyinstaller_bundle(bundle_dir)
-    saved_mb = (before_b - after_b) / (1024 * 1024)
-    print(
-        f"Pruned bundle: {before_b / (1024 * 1024):.2f} MB -> {after_b / (1024 * 1024):.2f} MB "
-        f"(saved {saved_mb:.2f} MB)"
-    )
+        before_b, after_b = prune_pyinstaller_bundle(bundle_dir)
+        saved_mb = (before_b - after_b) / (1024 * 1024)
+        print(
+            f"Pruned bundle: {before_b / (1024 * 1024):.2f} MB -> {after_b / (1024 * 1024):.2f} MB "
+            f"(saved {saved_mb:.2f} MB)"
+        )
 
     zip_name = f"MercyKPS_{ver}_windows_x64_portable.zip"
     zip_path = out_dir / zip_name
@@ -594,12 +656,16 @@ def cmd_package(args: argparse.Namespace) -> int:
             if doc_path.exists():
                 zf.write(doc_path, arcname=f"MercyKPS/{doc_name}")
 
-    # Smoke-check required bundled runtime assets inside the portable ZIP
+    # Smoke-check required bundled files inside the portable ZIP
     required_suffixes = (
-        "assets/styles/dark_theme.qss",
-        "assets/locales/zh_CN.json",
-        "assets/locales/en_US.json",
-        "assets/icons/mercy_kps.ico",
+        ("MercyKPS/MercyKPS.exe", "MercyKPS/RELEASE_NOTES.md")
+        if backend == "native"
+        else (
+            "assets/styles/dark_theme.qss",
+            "assets/locales/zh_CN.json",
+            "assets/locales/en_US.json",
+            "assets/icons/mercy_kps.ico",
+        )
     )
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = zf.namelist()
@@ -705,7 +771,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_notes.set_defaults(func=cmd_notes)
 
     p_pkg = sub.add_parser("package", help="Build Windows portable ZIP, installer EXE, and SHA256SUMS.txt")
-    p_pkg.add_argument("tag", help="Version or tag (e.g. v2.0.0)")
+    p_pkg.add_argument("tag", help="Version or tag (e.g. v3.0.0)")
+    p_pkg.add_argument("--backend", choices=("native", "python"), default="native", help="Build backend (default: native C++20)")
+    p_pkg.add_argument("--prebuilt-exe", default="", help="Optional path to a prebuilt native MercyKPS.exe")
     p_pkg.add_argument("--out-dir", default="release-packages", help="Output directory for release artifacts")
     p_pkg.add_argument("--clean-out", action="store_true", help="Clean output directory if non-empty")
     p_pkg.add_argument("--require-installer", action="store_true", help="Fail if Inno Setup is unavailable")
