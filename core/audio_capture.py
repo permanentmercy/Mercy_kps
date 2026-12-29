@@ -5,6 +5,7 @@ thread using a 4096-sample sliding ring buffer (512-sample chunk push) for
 high bass frequency resolution (~11 Hz/bin) and low latency (~10 ms), plus
 WASAPI silence-timeout detection so spectrum bars fall cleanly when audio stops.
 """
+import array
 import threading
 import time
 from core.logger import get_logger
@@ -73,7 +74,11 @@ class AudioCapture:
         self._retry_cooldown: float = 5.0
 
         self._buf_lock = threading.Lock()
-        self._ring = np.zeros(self.FFT_SIZE, dtype=np.float32) if _HAS_NUMPY else []
+        self._ring = (
+            np.zeros(self.FFT_SIZE, dtype=np.float32)
+            if _HAS_NUMPY
+            else array.array("f", [0.0]) * self.FFT_SIZE
+        )
         self._write_pos = 0
         self._last_audio_time: float = 0.0
 
@@ -113,11 +118,13 @@ class AudioCapture:
         self._device_name = device_name
         self.error = ""
         self.available = False
-        if _HAS_NUMPY:
-            with self._buf_lock:
+        with self._buf_lock:
+            if _HAS_NUMPY:
                 self._ring.fill(0.0)
-                self._write_pos = 0
-                self._last_audio_time = 0.0
+            else:
+                self._ring = array.array("f", [0.0]) * self.FFT_SIZE
+            self._write_pos = 0
+            self._last_audio_time = 0.0
         self._running = True
         self._thread = threading.Thread(target=self._run, daemon=True, name="AudioCapture")
         self._thread.start()
@@ -130,26 +137,34 @@ class AudioCapture:
         self._cleanup()
 
     def get_pcm_frame(self, out=None):
-        """Return (samples_np_float32, sample_rate) or (None, sample_rate) on silence.
+        """Return (samples_float32, sample_rate) or (None, sample_rate) on silence.
 
-        If ``out`` (a float32 ndarray of length FFT_SIZE) is provided, the linearized
-        ring buffer is written into it with zero allocation.
+        If ``out`` (a float32 ndarray of length FFT_SIZE) is provided and NumPy is
+        available, the linearized ring buffer is written into it with zero allocation.
         """
-        if not _HAS_NUMPY or not self.available:
+        if not self.available:
             return None, self._sample_rate
         now = time.monotonic()
         with self._buf_lock:
             if now - self._last_audio_time > self.SILENCE_TIMEOUT_SEC:
                 return None, self._sample_rate
-            buf = out if (out is not None and len(out) == self.FFT_SIZE) else np.empty(self.FFT_SIZE, dtype=np.float32)
             wp = self._write_pos
+            if _HAS_NUMPY:
+                buf = (
+                    out
+                    if (out is not None and len(out) == self.FFT_SIZE)
+                    else np.empty(self.FFT_SIZE, dtype=np.float32)
+                )
+                if wp == 0:
+                    np.copyto(buf, self._ring)
+                else:
+                    tail = self.FFT_SIZE - wp
+                    np.copyto(buf[:tail], self._ring[wp:])
+                    np.copyto(buf[tail:], self._ring[:wp])
+                return buf, self._sample_rate
             if wp == 0:
-                np.copyto(buf, self._ring)
-            else:
-                tail = self.FFT_SIZE - wp
-                np.copyto(buf[:tail], self._ring[wp:])
-                np.copyto(buf[tail:], self._ring[:wp])
-            return buf, self._sample_rate
+                return list(self._ring), self._sample_rate
+            return list(self._ring[wp:]) + list(self._ring[:wp]), self._sample_rate
 
     def _resolve_loopback_device(self, pa):
         loopback_device = None
@@ -259,29 +274,55 @@ class AudioCapture:
                 reconnect_delay = min(5.0, reconnect_delay * 1.5)
 
     def _push_pcm(self, raw: bytes):
-        if not _HAS_NUMPY:
-            return
         try:
-            data = np.frombuffer(raw, dtype=np.float32)
-            if self._channels == 2 and len(data) >= 2:
-                n_frames = len(data) // 2
-                data = data[: n_frames * 2].reshape(n_frames, 2).mean(axis=1)
-            n = len(data)
-            if n == 0:
-                return
-            with self._buf_lock:
-                if n >= self.FFT_SIZE:
-                    np.copyto(self._ring, data[-self.FFT_SIZE :])
-                    self._write_pos = 0
+            if _HAS_NUMPY:
+                data = np.frombuffer(raw, dtype=np.float32)
+                if self._channels == 2 and len(data) >= 2:
+                    n_frames = len(data) // 2
+                    data = data[: n_frames * 2].reshape(n_frames, 2).mean(axis=1)
+                n = len(data)
+                if n == 0:
+                    return
+                with self._buf_lock:
+                    if n >= self.FFT_SIZE:
+                        np.copyto(self._ring, data[-self.FFT_SIZE :])
+                        self._write_pos = 0
+                    else:
+                        wp = self._write_pos
+                        first = min(n, self.FFT_SIZE - wp)
+                        self._ring[wp : wp + first] = data[:first]
+                        rem = n - first
+                        if rem > 0:
+                            self._ring[:rem] = data[first:]
+                        self._write_pos = (wp + n) % self.FFT_SIZE
+                    self._last_audio_time = time.monotonic()
+            else:
+                samples = array.array("f")
+                samples.frombytes(raw[: (len(raw) // 4) * 4])
+                if self._channels == 2 and len(samples) >= 2:
+                    n_frames = len(samples) // 2
+                    mono = array.array(
+                        "f",
+                        (0.5 * (samples[2 * i] + samples[2 * i + 1]) for i in range(n_frames)),
+                    )
                 else:
-                    wp = self._write_pos
-                    first = min(n, self.FFT_SIZE - wp)
-                    self._ring[wp : wp + first] = data[:first]
-                    rem = n - first
-                    if rem > 0:
-                        self._ring[:rem] = data[first:]
-                    self._write_pos = (wp + n) % self.FFT_SIZE
-                self._last_audio_time = time.monotonic()
+                    mono = samples
+                n = len(mono)
+                if n == 0:
+                    return
+                with self._buf_lock:
+                    if n >= self.FFT_SIZE:
+                        self._ring[:] = mono[-self.FFT_SIZE :]
+                        self._write_pos = 0
+                    else:
+                        wp = self._write_pos
+                        first = min(n, self.FFT_SIZE - wp)
+                        self._ring[wp : wp + first] = mono[:first]
+                        rem = n - first
+                        if rem > 0:
+                            self._ring[:rem] = mono[first:]
+                        self._write_pos = (wp + n) % self.FFT_SIZE
+                    self._last_audio_time = time.monotonic()
         except Exception as exc:
             logger.debug("Dropped PCM chunk in audio capture: %s", exc)
 

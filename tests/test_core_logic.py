@@ -121,6 +121,23 @@ class SpectrumEngineTests(unittest.TestCase):
         self.assertEqual(len(peaks), 12)
         self.assertGreater(max(bars), 0.0)
 
+    def test_pure_python_pcm_fallback_without_numpy(self):
+        import math
+        from core import spectrum_engine
+
+        orig = spectrum_engine._HAS_NUMPY
+        try:
+            spectrum_engine._HAS_NUMPY = False
+            engine = SpectrumEngine()
+            sr = 48000
+            tone = [0.5 * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(1024)]
+            bars, peaks = engine.process_pcm(tone, sr, n_bars=16, smoothing=0.3, monstercat=True)
+            self.assertEqual(len(bars), 16)
+            self.assertEqual(len(peaks), 16)
+            self.assertGreater(max(bars), 0.1)
+        finally:
+            spectrum_engine._HAS_NUMPY = orig
+
 
 class ThemeAndI18nTests(unittest.TestCase):
     def test_theme_helpers_and_stylesheet(self):

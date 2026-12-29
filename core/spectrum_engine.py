@@ -32,6 +32,9 @@ class SpectrumEngine:
         self._fft_size = 0
         self._window = None
         self._windowed_buf = None
+        self._pure_window: list[float] | None = None
+        self._pure_fft_rev: list[int] | None = None
+        self._pure_fft_stages: list[tuple[int, int, list[float], list[float]]] | None = None
         self._band_plan = None  # list of (is_subbin, idx0, idx1_or_frac, eq_gain)
         self._kps_n_samples = 0
         self._kps_window = None
@@ -72,6 +75,23 @@ class SpectrumEngine:
         if _HAS_NUMPY:
             self._window = np.hanning(fft_size).astype(np.float32)
             self._windowed_buf = np.empty(fft_size, dtype=np.float32)
+        else:
+            self._pure_window = [
+                0.5 - 0.5 * math.cos(2.0 * math.pi * i / max(1, fft_size - 1))
+                for i in range(fft_size)
+            ]
+            bits = fft_size.bit_length() - 1
+            self._pure_fft_rev = [int(f"{i:0{bits}b}"[::-1], 2) for i in range(fft_size)]
+            stages = []
+            size = 2
+            while size <= fft_size:
+                half = size >> 1
+                angle = -2.0 * math.pi / size
+                wr = [math.cos(angle * k) for k in range(half)]
+                wi = [math.sin(angle * k) for k in range(half)]
+                stages.append((size, half, wr, wi))
+                size <<= 1
+            self._pure_fft_stages = stages
 
         f_min = self.LOWER_CUTOFF_HZ
         f_max = min(self.UPPER_CUTOFF_HZ, sample_rate * 0.46)
@@ -103,6 +123,26 @@ class SpectrumEngine:
         self._band_plan = plan
         self._ensure_state(n_bars)
 
+    def _pure_rfft_mag(self, samples) -> list[float]:
+        n = self._fft_size
+        win = self._pure_window
+        rev = self._pure_fft_rev
+        re = [float(samples[rev[i]]) * win[rev[i]] for i in range(n)]
+        im = [0.0] * n
+        for size, half, wr, wi in self._pure_fft_stages:
+            for start in range(0, n, size):
+                for k in range(half):
+                    i = start + k
+                    j = i + half
+                    tr = re[j] * wr[k] - im[j] * wi[k]
+                    ti = re[j] * wi[k] + im[j] * wr[k]
+                    re[j] = re[i] - tr
+                    im[j] = im[i] - ti
+                    re[i] += tr
+                    im[i] += ti
+        scale = 2.0 / n
+        return [math.hypot(re[i], im[i]) * scale for i in range(n // 2 + 1)]
+
     def process_pcm(
         self,
         pcm,
@@ -115,24 +155,32 @@ class SpectrumEngine:
         n_bars = max(4, int(n_bars))
         self._ensure_state(n_bars)
 
-        if pcm is None or not _HAS_NUMPY or len(pcm) < 64:
+        if pcm is None or len(pcm) < 64:
             raw_bands = [0.0] * n_bars
         else:
-            fft_size = len(pcm)
-            self._ensure_plan(n_bars, fft_size, sample_rate)
-
-            # 1. Hann window + rFFT magnitude (reusing pre-allocated buffer)
-            np.multiply(pcm, self._window, out=self._windowed_buf)
-            mag = np.abs(np.fft.rfft(self._windowed_buf)) * (2.0 / fft_size)
+            if _HAS_NUMPY:
+                fft_size = len(pcm)
+                self._ensure_plan(n_bars, fft_size, sample_rate)
+                # 1. Hann window + rFFT magnitude (reusing pre-allocated buffer)
+                np.multiply(pcm, self._window, out=self._windowed_buf)
+                mag = np.abs(np.fft.rfft(self._windowed_buf)) * (2.0 / fft_size)
+            else:
+                # Use power-of-2 tail (1024 samples ~= 2.2 ms/frame in pure Python 3.12)
+                fft_size = 1024 if len(pcm) >= 1024 else (1 << (len(pcm).bit_length() - 1))
+                self._ensure_plan(n_bars, fft_size, sample_rate)
+                mag = self._pure_rfft_mag(pcm[-fft_size:])
 
             # 2. Logarithmic band extraction with precomputed indices
             raw_bands = []
             for is_subbin, a, b, eq_gain in self._band_plan:
                 if is_subbin:
                     val = float(mag[a] * (1.0 - b) + mag[a + 1] * b)
-                else:
+                elif _HAS_NUMPY:
                     band_slice = mag[a:b]
                     val = float(np.sqrt(np.mean(band_slice * band_slice)))
+                else:
+                    band_slice = mag[a:b]
+                    val = math.sqrt(sum(x * x for x in band_slice) / max(1, len(band_slice)))
                 raw_bands.append(val * eq_gain)
 
             # 3. CAVA Auto-Sensitivity (AGC) with noise floor gate
