@@ -1,3 +1,3 @@
 """Single runtime version source of truth for MercyKPS (kept in sync with pyproject.toml)."""
 
-__version__ = "2.4.0"
+__version__ = "2.4.1"

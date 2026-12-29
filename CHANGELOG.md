@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-30
+
+![MercyKPS v2.4.1](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.4.1/docs/release-banner.png)
+
+大幅缩减便携版与 Windows 安装包体积（移除未用 pywin32、排除未用模块并精准裁剪 Qt/NumPy 冗余文件）。
+
+### 优化
+
+- 移除 `requirements.txt` 中运行期未使用的 `pywin32` 依赖。
+- 优化 PyInstaller 打包参数（`--noupx`、`--optimize 1` 与 50+ 项未用模块排除），并新增构建后精准裁剪（清理 `opengl32sw.dll`、`d3dcompiler_47.dll`、未用 Qt 子模块/插件/多语言翻译与 `numpy` 开发测试文件），显著缩减便携 ZIP 与 Windows 安装版体积。
+
 ## [2.4.0] - 2026-12-30
 
 ![MercyKPS v2.4.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.4.0/docs/release-banner.png)
