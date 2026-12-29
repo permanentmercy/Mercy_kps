@@ -12,11 +12,18 @@ function Add-Violation([string]$Message) {
     $Errors.Add($Message)
 }
 
+function Get-LineNumberAt([string]$Text, [int]$Index) {
+    if ($Index -le 0) { return 1 }
+    $prefix = $Text.Substring(0, [Math]::Min($Index, $Text.Length))
+    return ([regex]::Matches($prefix, "`n").Count + 1)
+}
+
 # 1. Ensure zero Python files remain in repository
-$PyFiles = Get-ChildItem -Path $Root -Recurse -File -Filter "*.py" -ErrorAction SilentlyContinue |
+$PyFiles = @(Get-ChildItem -Path $Root -Recurse -File -Filter "*.py" -ErrorAction SilentlyContinue |
     Where-Object {
-        $_.FullName -notmatch "\\(build|public|\.git|\.local|logs|release-packages)\\"
-    }
+        $rel = $_.FullName.Substring($Root.Length + 1)
+        $rel -notmatch '^(build|dist|public|\.git|\.local|logs|release-packages)\\'
+    })
 foreach ($f in $PyFiles) {
     $rel = $f.FullName.Substring($Root.Length + 1)
     Add-Violation "Python file is forbidden in pure C++20 repository: $rel"
@@ -34,12 +41,16 @@ if (-not (Test-Path $CmakePath)) {
 }
 
 # 3. Inspect C++ sources in src/ and tests/
-$SrcFiles = Get-ChildItem -Path (Join-Path $Root "src") -File -Include "*.cpp", "*.hpp", "*.rc" -ErrorAction SilentlyContinue
-$TestFiles = Get-ChildItem -Path (Join-Path $Root "tests") -File -Include "*.cpp", "*.hpp" -ErrorAction SilentlyContinue
+$SrcFiles = @(Get-ChildItem -Path (Join-Path $Root "src\*") -File -Include "*.cpp", "*.hpp", "*.rc" -ErrorAction SilentlyContinue)
+$TestFiles = @(Get-ChildItem -Path (Join-Path $Root "tests\*") -File -Include "*.cpp", "*.hpp" -ErrorAction SilentlyContinue)
+
+if ($SrcFiles.Count -eq 0) {
+    Add-Violation "No C++ source files discovered under src/"
+}
 
 foreach ($file in ($SrcFiles + $TestFiles)) {
     $rel = $file.FullName.Substring($Root.Length + 1)
-    $lines = Get-Content -Path $file.FullName -Encoding UTF8
+    $lines = @(Get-Content -Path $file.FullName -Encoding UTF8)
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
         $lineNo = $i + 1
@@ -56,22 +67,69 @@ foreach ($file in ($SrcFiles + $TestFiles)) {
     }
 }
 
-# 4. UI dictionary must not contain parenthetical descriptions in src/i18n.cpp
+# 4. Zero silent catch audit in src/*.cpp
+$SrcCppFiles = @(Get-ChildItem -Path (Join-Path $Root "src\*") -File -Include "*.cpp" -ErrorAction SilentlyContinue)
+foreach ($file in $SrcCppFiles) {
+    $rel = $file.FullName.Substring($Root.Length + 1)
+    $raw = Get-Content -Path $file.FullName -Raw -Encoding UTF8
+    if (-not $raw) { continue }
+    $catchMatches = [regex]::Matches($raw, 'catch\s*\([^)]*\)\s*\{\s*\}')
+    foreach ($m in $catchMatches) {
+        $lineNo = Get-LineNumberAt $raw $m.Index
+        Add-Violation "${rel}:${lineNo}: silent empty catch block is forbidden; log or handle the error"
+    }
+}
+
+# 5. I18n zh/en parity, parenthetical description ban, and missing-key audit
 $I18nPath = Join-Path $Root "src\i18n.cpp"
-if (Test-Path $I18nPath) {
-    $lines = Get-Content -Path $I18nPath -Encoding UTF8
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        $line = $lines[$i]
-        if ($line -match '^\s*\{\s*"[^"]+"\s*,\s*"([^"]+)"\s*\}') {
-            $val = $Matches[1]
-            if ($val -match '[（(].*[）)]') {
-                Add-Violation "src\i18n.cpp:$($i + 1): UI text must not contain parenthetical descriptions: '$val'"
+$I18nKeys = New-Object 'System.Collections.Generic.HashSet[string]'
+if (-not (Test-Path $I18nPath)) {
+    Add-Violation "Missing src\i18n.cpp"
+} else {
+    $i18nRaw = Get-Content -Path $I18nPath -Raw -Encoding UTF8
+    $dictMatches = [regex]::Matches($i18nRaw, '\{\s*"([^"]+)"\s*,\s*\{\s*L"([^"]*)"\s*,\s*L"([^"]*)"\s*\}\s*\}')
+    if ($dictMatches.Count -eq 0) {
+        Add-Violation "src\i18n.cpp: failed to parse kDict entries"
+    }
+    foreach ($m in $dictMatches) {
+        $key = $m.Groups[1].Value
+        $zh = $m.Groups[2].Value
+        $en = $m.Groups[3].Value
+        $lineNo = Get-LineNumberAt $i18nRaw $m.Index
+
+        if (-not $I18nKeys.Add($key)) {
+            Add-Violation "src\i18n.cpp:${lineNo}: duplicate i18n key '$key'"
+        }
+        if ([string]::IsNullOrWhiteSpace($zh)) {
+            Add-Violation "src\i18n.cpp:${lineNo}: empty zh_CN translation for key '$key'"
+        }
+        if ([string]::IsNullOrWhiteSpace($en)) {
+            Add-Violation "src\i18n.cpp:${lineNo}: empty en_US translation for key '$key'"
+        }
+        if ($zh -match '[（(].*[）)]') {
+            Add-Violation "src\i18n.cpp:${lineNo}: UI text must not contain parenthetical descriptions: '$zh'"
+        }
+        if ($en -match '[（(].*[）)]') {
+            Add-Violation "src\i18n.cpp:${lineNo}: UI text must not contain parenthetical descriptions: '$en'"
+        }
+    }
+
+    foreach ($file in $SrcCppFiles) {
+        $rel = $file.FullName.Substring($Root.Length + 1)
+        $raw = Get-Content -Path $file.FullName -Raw -Encoding UTF8
+        if (-not $raw) { continue }
+        $callMatches = [regex]::Matches($raw, '\bI18n::w\(\s*"([^"]+)"\s*\)')
+        foreach ($m in $callMatches) {
+            $usedKey = $m.Groups[1].Value
+            if (-not $I18nKeys.Contains($usedKey)) {
+                $lineNo = Get-LineNumberAt $raw $m.Index
+                Add-Violation "${rel}:${lineNo}: I18n::w(`"$usedKey`") key not found in src\i18n.cpp kDict"
             }
         }
     }
 }
 
-# 5. Core modules must not depend on UI window headers
+# 6. Core modules must not depend on UI window headers
 $CoreHeaders = @("app_config.cpp", "audio_spectrum.cpp", "i18n.cpp", "input_hook.cpp", "logger.cpp", "rain_engine.cpp", "stats_engine.cpp")
 foreach ($name in $CoreHeaders) {
     $path = Join-Path $Root "src\$name"
@@ -79,6 +137,21 @@ foreach ($name in $CoreHeaders) {
         $content = Get-Content -Path $path -Raw -Encoding UTF8
         if ($content -match '#include\s+"(editor_window|overlay_window|dialogs|tray_menu)\.hpp"') {
             Add-Violation "src\${name}: core module must not depend on UI window header"
+        }
+    }
+}
+
+# 7. PowerShell script syntax audit
+$PsScripts = @(Get-ChildItem -Path (Join-Path $Root "scripts\*") -File -Include "*.ps1" -ErrorAction SilentlyContinue)
+foreach ($psFile in $PsScripts) {
+    $rel = $psFile.FullName.Substring($Root.Length + 1)
+    $tokens = $null
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($psFile.FullName, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        foreach ($err in $parseErrors) {
+            $lineNo = $err.Extent.StartLineNumber
+            Add-Violation "${rel}:${lineNo}: PowerShell syntax error: $($err.Message)"
         }
     }
 }
@@ -91,5 +164,5 @@ if ($Errors.Count -gt 0) {
     exit 1
 }
 
-Write-Host "Standards check PASSED (pure C++20 repository, 0 Python files)" -ForegroundColor Green
+Write-Host "Standards check PASSED (pure C++20 repository, 0 Python files, $($I18nKeys.Count) i18n keys verified)" -ForegroundColor Green
 exit 0

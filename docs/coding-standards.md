@@ -26,3 +26,11 @@ cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
+
+## 5. 延伸工程文档
+
+- PR 审查清单：[docs/pr-review-checklist.md](pr-review-checklist.md)
+- 性能与热路径设计：[docs/performance.md](performance.md)
+- 诊断日志与故障排查：[docs/diagnostics.md](diagnostics.md)
+- 架构与模块边界：[docs/architecture.md](architecture.md)
+- 规范化发布流程：[docs/release.md](release.md)

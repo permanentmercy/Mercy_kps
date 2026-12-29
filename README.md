@@ -88,6 +88,9 @@ ctest --test-dir build -C Release --output-on-failure
 详细工程文档：
 - 架构约束与模块边界：[docs/architecture.md](docs/architecture.md)
 - 代码与样式复用规范：[docs/coding-standards.md](docs/coding-standards.md)
+- PR 审查清单：[docs/pr-review-checklist.md](docs/pr-review-checklist.md)
+- 性能与热路径设计：[docs/performance.md](docs/performance.md)
+- 诊断日志与故障排查：[docs/diagnostics.md](docs/diagnostics.md)
 - 规范化发布指南：[docs/release.md](docs/release.md)
 
 ---

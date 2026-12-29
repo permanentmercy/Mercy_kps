@@ -34,8 +34,13 @@ jobs:
       - name: Build Release binary and unit tests
         run: cmake --build build --config Release
 
-      - name: Run C++20 unit tests
+      - name: Run C++20 Release unit tests
         run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Build and run Debug unit tests
+        run: |
+          cmake --build build --config Debug --target MercyKPS_Tests
+          ctest --test-dir build -C Debug --output-on-failure
 
       - name: Verify MercyKPS.exe size is under 5 MB
         shell: pwsh

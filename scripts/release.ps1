@@ -55,14 +55,42 @@ function Normalize-Version([string]$Raw) {
 }
 
 function Compare-SemVer([string]$A, [string]$B) {
-    $ma = [regex]::Match((Normalize-Version $A), '^(\d+)\.(\d+)\.(\d+)')
-    $mb = [regex]::Match((Normalize-Version $B), '^(\d+)\.(\d+)\.(\d+)')
+    $na = Normalize-Version $A
+    $nb = Normalize-Version $B
+    $ma = [regex]::Match($na, '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
+    $mb = [regex]::Match($nb, '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
     for ($i = 1; $i -le 3; $i++) {
         $va = [int]$ma.Groups[$i].Value
         $vb = [int]$mb.Groups[$i].Value
         if ($va -ne $vb) { return $va.CompareTo($vb) }
     }
-    return 0
+    $pa = $ma.Groups[4].Value
+    $pb = $mb.Groups[4].Value
+    if (-not $pa -and -not $pb) { return 0 }
+    if (-not $pa) { return 1 }
+    if (-not $pb) { return -1 }
+
+    $partsA = $pa.Split('.')
+    $partsB = $pb.Split('.')
+    $len = [Math]::Min($partsA.Length, $partsB.Length)
+    for ($i = 0; $i -lt $len; $i++) {
+        $ia = $partsA[$i]
+        $ib = $partsB[$i]
+        if ($ia -ceq $ib) { continue }
+        $numA = 0
+        $numB = 0
+        $isNumA = [int]::TryParse($ia, [ref]$numA)
+        $isNumB = [int]::TryParse($ib, [ref]$numB)
+        if ($isNumA -and $isNumB) { return $numA.CompareTo($numB) }
+        if ($isNumA) { return -1 }
+        if ($isNumB) { return 1 }
+        return [string]::CompareOrdinal($ia, $ib)
+    }
+    return $partsA.Length.CompareTo($partsB.Length)
+}
+
+function Resolve-OutputPath([string]$RawPath) {
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RawPath)
 }
 
 function Read-ProjectVersion {
@@ -74,12 +102,8 @@ function Read-ProjectVersion {
 
 function Write-ProjectVersion([string]$NewVer) {
     $text = [System.IO.File]::ReadAllText($CmakePath, $Utf8NoBom)
-    $updated = [regex]::Replace(
-        $text,
-        '(?m)^(project\(\s*MercyKPS\s+VERSION\s+)([^\s)]+)(\s+LANGUAGES\s+CXX\s*\))\s*$',
-        "`${1}$NewVer`${3}",
-        1
-    )
+    $rx = [regex]'(?m)^(project\(\s*MercyKPS\s+VERSION\s+)([^\s)]+)(\s+LANGUAGES\s+CXX\s*\))(\r?)$'
+    $updated = $rx.Replace($text, "`${1}$NewVer`${3}`${4}", 1)
     if ($updated -eq $text) { throw "Failed to update version in CMakeLists.txt" }
     [System.IO.File]::WriteAllText($CmakePath, $updated, $Utf8NoBom)
 }
@@ -96,8 +120,21 @@ function Extract-ChangelogSection([string]$ChangelogText, [string]$Version) {
 }
 
 function New-ReleaseBanner([string]$Version, [string]$OutputPath) {
-    Add-Type -AssemblyName System.Drawing
     $ver = Normalize-Version $Version
+    $resolvedOut = Resolve-OutputPath $OutputPath
+    if ($PSVersionTable.PSEdition -ne 'Desktop') {
+        $winPs = Get-Command powershell.exe -ErrorAction SilentlyContinue
+        if (-not $winPs) {
+            throw "Release banner generation on PowerShell 7 requires Windows PowerShell (powershell.exe) for System.Drawing"
+        }
+        & $winPs.Source -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath banner $ver $resolvedOut
+        if ($LASTEXITCODE -ne 0) {
+            throw "Windows PowerShell banner generation failed with exit code $LASTEXITCODE"
+        }
+        return
+    }
+
+    Add-Type -AssemblyName System.Drawing
     $w = 1280; $h = 420
     $bmp = New-Object System.Drawing.Bitmap($w, $h)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -155,9 +192,9 @@ function New-ReleaseBanner([string]$Version, [string]$OutputPath) {
 
         $g.DrawString("Native C++20  |  Win32 + GDI+ + WASAPI  |  < 1 MB", $subFont, $mutedBrush, 88, 274)
 
-        $dir = Split-Path -Parent $OutputPath
+        $dir = Split-Path -Parent $resolvedOut
         if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-        $bmp.Save($OutputPath, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Save($resolvedOut, [System.Drawing.Imaging.ImageFormat]::Png)
 
         $keyBrush.Dispose(); $keyAccent.Dispose(); $keyBorder.Dispose(); $keyFont.Dispose()
         $fgLight.Dispose(); $fgDark.Dispose(); $sf.Dispose()
@@ -166,7 +203,7 @@ function New-ReleaseBanner([string]$Version, [string]$OutputPath) {
         $g.Dispose()
         $bmp.Dispose()
     }
-    Write-Host "Generated release banner (v$ver): $OutputPath"
+    Write-Host "Generated release banner (v$ver): $resolvedOut"
 }
 
 function Write-Sha256Sums([string]$Dir, [string[]]$Files) {
@@ -203,11 +240,16 @@ function Verify-Sha256Sums([string]$Dir) {
 function Find-Iscc {
     $cmd = Get-Command iscc -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    $cands = @(
-        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
-    )
+    $cands = New-Object System.Collections.Generic.List[string]
+    if (${env:ProgramFiles(x86)}) {
+        $cands.Add((Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"))
+    }
+    if ($env:ProgramFiles) {
+        $cands.Add((Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"))
+    }
+    if ($env:LOCALAPPDATA) {
+        $cands.Add((Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"))
+    }
     foreach ($c in $cands) {
         if ($c -and (Test-Path $c)) { return $c }
     }
@@ -217,7 +259,7 @@ function Find-Iscc {
 switch ($Command) {
     "banner" {
         $ver = if ($Arg1) { Normalize-Version $Arg1 } else { Read-ProjectVersion }
-        $out = if ($Arg2) { $Arg2 } else { $BannerDefaultPath }
+        $out = if ($Arg2) { Resolve-OutputPath $Arg2 } else { $BannerDefaultPath }
         New-ReleaseBanner $ver $out
     }
 
@@ -230,10 +272,11 @@ switch ($Command) {
         $notes = Extract-ChangelogSection $cl $ver
         if (-not $notes) { throw "Release notes for $ver in CHANGELOG.md are empty" }
         if ($Arg2) {
-            $dir = Split-Path -Parent $Arg2
+            $outPath = Resolve-OutputPath $Arg2
+            $dir = Split-Path -Parent $outPath
             if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            [System.IO.File]::WriteAllText($Arg2, $notes + "`n", $Utf8NoBom)
-            Write-Host "Wrote release notes for v$ver to $Arg2"
+            [System.IO.File]::WriteAllText($outPath, $notes + "`n", $Utf8NoBom)
+            Write-Host "Wrote release notes for v$ver to $outPath"
         } else {
             Write-Output $notes
         }
@@ -363,11 +406,14 @@ switch ($Command) {
             $combined = "$bannerMd`n`n$combined"
         }
 
+        $nl = if ($cl.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $combinedNormalized = ($combined -replace "`r?`n", $nl)
+
         $afterUnrel = $cl.Substring($unrelMatch.Index + $unrelMatch.Length)
         $nextHdr = [regex]::Match($afterUnrel, '(?m)^## \[')
         $rest = if ($nextHdr.Success) { $afterUnrel.Substring($nextHdr.Index) } else { "" }
         $prefix = $cl.Substring(0, $unrelMatch.Index)
-        $newCl = "${prefix}## [Unreleased]`n`n## [$newVer] - $today`n`n$combined`n" + $(if ($rest) { "`n$rest" } else { "" })
+        $newCl = "${prefix}## [Unreleased]${nl}${nl}## [$newVer] - $today${nl}${nl}${combinedNormalized}${nl}" + $(if ($rest) { "${nl}${rest}" } else { "" })
 
         if (-not $SkipChecks) {
             Write-Host "[1/4] Running pre-release standards gate..."
@@ -390,7 +436,8 @@ switch ($Command) {
         Write-Host "[4/4] Creating commit and tag $tag..."
         & git -C $Root add CMakeLists.txt CHANGELOG.md docs/release-banner.png; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & git -C $Root commit -m "chore(release): release $tag"; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & git -C $Root tag -a $tag -m "Release $tag`n`n$combined"; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $tagMsg = "Release $tag`n`n$combined"
+        $tagMsg | & git -C $Root tag -a $tag -F -; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         if ($Push) {
             $branch = (& git -C $Root rev-parse --abbrev-ref HEAD).Trim()

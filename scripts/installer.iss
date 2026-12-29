@@ -1,9 +1,9 @@
 ; Inno Setup script for MercyKPS Windows x64 Installer
-; Invoked by scripts/release.py with:
-;   iscc /DMyAppVersion=2.2.0 /DMySourceDir=... /DMyOutputDir=... /DMyRepoRoot=... scripts/installer.iss
+; Invoked by scripts/release.ps1 with:
+;   iscc /DMyAppVersion=3.0.0 /DMySourceDir=... /DMyOutputDir=... /DMyRepoRoot=... scripts/installer.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.2.0"
+  #define MyAppVersion "3.0.0"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\dist\MercyKPS"
@@ -38,7 +38,6 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 CloseApplications=yes
 
 [Languages]
@@ -61,3 +60,7 @@ Name: "{autodesktop}\MercyKPS"; Filename: "{app}\MercyKPS.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\MercyKPS.exe"; Description: "{cm:LaunchProgram,MercyKPS}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\logs"
+Type: files; Name: "{app}\crash.txt"
