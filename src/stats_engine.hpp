@@ -14,6 +14,7 @@ public:
     int current_kps();
     int peak_kps();
     int current_bpm();
+    void snapshot(int& out_kps, int& out_peak, int& out_bpm);
 
 private:
     void prune(Clock::time_point now);

@@ -15,7 +15,6 @@ void StatsEngine::record_press() {
 
 void StatsEngine::reset_peak() {
     peak_kps_ = 0;
-    timestamps_.clear();
 }
 
 void StatsEngine::prune(Clock::time_point now) {
@@ -38,6 +37,15 @@ int StatsEngine::peak_kps() {
 
 int StatsEngine::current_bpm() {
     return current_kps() * 15;
+}
+
+void StatsEngine::snapshot(int& out_kps, int& out_peak, int& out_bpm) {
+    prune(Clock::now());
+    const int cur = static_cast<int>(timestamps_.size());
+    if (cur > peak_kps_) peak_kps_ = cur;
+    out_kps = cur;
+    out_peak = peak_kps_;
+    out_bpm = cur * 15;
 }
 
 }  // namespace mercy

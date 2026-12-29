@@ -2,9 +2,10 @@
 
 #include <windows.h>
 
+#include <bitset>
+#include <cstdint>
 #include <functional>
 #include <string>
-#include <unordered_set>
 
 namespace mercy {
 
@@ -25,16 +26,18 @@ public:
 private:
     static LRESULT CALLBACK kb_proc(int nCode, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam);
-    static std::string vk_to_key_code(DWORD vk, DWORD flags);
+    static const char* vk_to_key_code(DWORD vk, DWORD flags);
 
-    void handle_event(const std::string& code, bool pressed);
+    void handle_vk_event(DWORD vk, DWORD flags, bool pressed);
+    void handle_mouse_event(uint8_t button_idx, bool pressed);
 
     static InputHook* instance_;
     HHOOK kb_hook_ = nullptr;
     HHOOK mouse_hook_ = nullptr;
     bool running_ = false;
     Callback callback_;
-    std::unordered_set<std::string> pressed_keys_;
+    std::bitset<256> pressed_vks_;
+    uint8_t pressed_mouse_mask_ = 0;
 };
 
 }  // namespace mercy

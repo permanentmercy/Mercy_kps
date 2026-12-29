@@ -35,6 +35,7 @@ std::string I18n::wide_to_utf8(const std::wstring& w) {
 }
 
 std::wstring I18n::w(const char* key) {
+    if (!key) return {};
     static const std::unordered_map<std::string, std::pair<const wchar_t*, const wchar_t*>> kDict = {
         {"settings", {L"设置", L"Settings"}},
         {"enable_listener", {L"启用按键监听", L"Enable Listener"}},

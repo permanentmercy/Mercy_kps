@@ -17,6 +17,7 @@ enum TrayCmd : UINT {
     kCmdReloadConfig = 1006,
     kCmdOpenConfigDir = 1007,
     kCmdExit = 1008,
+    kCmdTaskbarCreated = 1009,
 };
 
 class TrayMenu {
@@ -26,6 +27,7 @@ public:
 
     bool create(HWND owner, HINSTANCE hInstance, UINT callback_msg);
     void destroy();
+    void recreate_icon();
     void show_context_menu(HWND owner, bool overlay_visible, const AppConfig& cfg);
 
 private:

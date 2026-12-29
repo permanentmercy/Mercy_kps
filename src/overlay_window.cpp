@@ -1,9 +1,7 @@
 #include "overlay_window.hpp"
 
 #include "input_hook.hpp"
-
-#include <objidl.h>
-#include <gdiplus.h>
+#include "tray_menu.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +12,7 @@ namespace {
 
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kFrameMs = 16;
+constexpr size_t kMaxVizClicks = 2048;
 
 std::wstring utf8_to_wide(const std::string& s) {
     if (s.empty()) return {};
@@ -43,12 +42,16 @@ void add_rounded_rect(Gdiplus::GraphicsPath& path, float x, float y, float w, fl
 OverlayWindow::OverlayWindow(const std::filesystem::path& base_dir, AppConfig& cfg)
     : base_dir_(base_dir), cfg_(cfg) {
     Gdiplus::GdiplusStartupInput input;
-    Gdiplus::GdiplusStartup(&gdip_token_, &input, nullptr);
+    if (Gdiplus::GdiplusStartup(&gdip_token_, &input, nullptr) == Gdiplus::Ok) {
+        font_family_ = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
+    }
     sync_visual_states();
 }
 
 OverlayWindow::~OverlayWindow() {
     destroy();
+    font_cache_.clear();
+    font_family_.reset();
     if (gdip_token_) {
         Gdiplus::GdiplusShutdown(gdip_token_);
         gdip_token_ = 0;
@@ -57,11 +60,141 @@ OverlayWindow::~OverlayWindow() {
 
 void OverlayWindow::sync_visual_states() {
     key_states_.assign(cfg_.keys.size(), KeyVisualState{});
+    has_audio_visualizer_ = false;
+    has_kps_visualizer_ = false;
+
+    for (size_t i = 0; i < cfg_.keys.size(); ++i) {
+        const auto& k = cfg_.keys[i];
+        std::string label = !k.nickname.empty() ? k.nickname : k.display_name;
+        if (label.empty()) {
+            if (k.key_type == "kps_visualizer") label = "VIZ";
+            else if (k.key_type == "kps") label = "KPS";
+            else if (k.key_type == "max_kps") label = "MAX";
+            else if (k.key_type == "bpm") label = "BPM";
+            else if (k.key_type == "total_clicks") label = "TOTAL";
+            else if (k.key_type == "active_keys_count") label = "ACTIVE";
+        }
+        key_states_[i].label_wide = utf8_to_wide(label);
+
+        if (k.key_type == "kps_visualizer") {
+            if (k.viz_source == "audio") {
+                has_audio_visualizer_ = true;
+            } else {
+                has_kps_visualizer_ = true;
+            }
+        }
+    }
+
+    if (!has_kps_visualizer_) {
+        viz_click_times_.clear();
+    }
     dirty_ = true;
+}
+
+void OverlayWindow::clamp_position_to_virtual_screen(int w, int h) {
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (vw <= 0 || vh <= 0) return;
+
+    const bool off_x = (cfg_.display.x + w <= vx) || (cfg_.display.x >= vx + vw);
+    const bool off_y = (cfg_.display.y + h <= vy) || (cfg_.display.y >= vy + vh);
+    if (off_x) {
+        cfg_.display.x = std::clamp(cfg_.display.x, vx, std::max(vx, vx + vw - w));
+    }
+    if (off_y) {
+        cfg_.display.y = std::clamp(cfg_.display.y, vy, std::max(vy, vy + vh - h));
+    }
+}
+
+void OverlayWindow::ensure_timer() {
+    if (hwnd_ && !timer_running_) {
+        if (SetTimer(hwnd_, kTimerId, kFrameMs, nullptr) != 0) {
+            timer_running_ = true;
+        }
+    }
+}
+
+void OverlayWindow::stop_timer() {
+    if (hwnd_ && timer_running_) {
+        KillTimer(hwnd_, kTimerId);
+        timer_running_ = false;
+    }
+}
+
+bool OverlayWindow::ensure_surface(HDC screen_dc, int w, int h) {
+    if (mem_dc_ && dib_ && dib_bits_ && cached_w_ == w && cached_h_ == h) {
+        return true;
+    }
+    release_surface();
+
+    mem_dc_ = CreateCompatibleDC(screen_dc);
+    if (!mem_dc_) return false;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;  // top-down DIB
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    dib_ = CreateDIBSection(mem_dc_, &bmi, DIB_RGB_COLORS, &dib_bits_, nullptr, 0);
+    if (!dib_ || !dib_bits_) {
+        release_surface();
+        return false;
+    }
+    old_bmp_ = SelectObject(mem_dc_, dib_);
+    cached_w_ = w;
+    cached_h_ = h;
+    return true;
+}
+
+void OverlayWindow::release_surface() {
+    if (mem_dc_) {
+        if (old_bmp_) {
+            SelectObject(mem_dc_, old_bmp_);
+            old_bmp_ = nullptr;
+        }
+        if (dib_) {
+            DeleteObject(dib_);
+            dib_ = nullptr;
+        }
+        DeleteDC(mem_dc_);
+        mem_dc_ = nullptr;
+    } else if (dib_) {
+        DeleteObject(dib_);
+        dib_ = nullptr;
+    }
+    dib_bits_ = nullptr;
+    cached_w_ = 0;
+    cached_h_ = 0;
+}
+
+Gdiplus::Font* OverlayWindow::get_font(int size, bool bold) {
+    const int clamped = std::max(6, size);
+    const uint32_t key = (static_cast<uint32_t>(clamped) << 1) | (bold ? 1u : 0u);
+    auto it = font_cache_.find(key);
+    if (it != font_cache_.end()) return it->second.get();
+
+    const int style = bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
+    std::unique_ptr<Gdiplus::Font> font;
+    if (font_family_ && font_family_->IsAvailable()) {
+        font = std::make_unique<Gdiplus::Font>(
+            font_family_.get(), static_cast<Gdiplus::REAL>(clamped), style, Gdiplus::UnitPoint);
+    } else {
+        font = std::make_unique<Gdiplus::Font>(
+            L"Segoe UI", static_cast<Gdiplus::REAL>(clamped), style, Gdiplus::UnitPoint);
+    }
+    Gdiplus::Font* ptr = font.get();
+    font_cache_.emplace(key, std::move(font));
+    return ptr;
 }
 
 bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
     tray_cb_ = std::move(tray_cb);
+    wm_taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -73,6 +206,7 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
 
     int w = 400, h = 240;
     compute_overlay_size(cfg_, w, h);
+    clamp_position_to_virtual_screen(w, h);
 
     DWORD ex_style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (cfg_.display.click_through) ex_style |= WS_EX_TRANSPARENT;
@@ -93,17 +227,26 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
     if (!hwnd_) return false;
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-    SetTimer(hwnd_, kTimerId, kFrameMs, nullptr);
+    if (has_audio_visualizer_) {
+        AudioCaptureNative::instance().start();
+    }
+    ensure_timer();
     render();
     return true;
 }
 
 void OverlayWindow::destroy() {
-    if (hwnd_) {
-        KillTimer(hwnd_, kTimerId);
-        DestroyWindow(hwnd_);
-        hwnd_ = nullptr;
+    HWND h = hwnd_;
+    hwnd_ = nullptr;
+    if (h) {
+        if (timer_running_) {
+            KillTimer(h, kTimerId);
+            timer_running_ = false;
+        }
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        DestroyWindow(h);
     }
+    release_surface();
 }
 
 void OverlayWindow::show_overlay(bool visible) {
@@ -111,7 +254,10 @@ void OverlayWindow::show_overlay(bool visible) {
     ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (visible) {
         dirty_ = true;
+        ensure_timer();
         render();
+    } else {
+        stop_timer();
     }
 }
 
@@ -119,41 +265,45 @@ bool OverlayWindow::is_visible() const {
     return hwnd_ && IsWindowVisible(hwnd_);
 }
 
-void OverlayWindow::set_click_through(bool enabled) {
+void OverlayWindow::set_click_through(bool enabled, bool persist) {
     cfg_.display.click_through = enabled;
-    if (enabled) dragging_ = false;
+    if (enabled && dragging_) {
+        dragging_ = false;
+        ReleaseCapture();
+    }
     if (hwnd_) {
         LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
         if (enabled) ex |= WS_EX_TRANSPARENT;
         else ex &= ~WS_EX_TRANSPARENT;
         SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex);
+        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
-    save_app_config_state(base_dir_, cfg_);
+    if (persist) {
+        save_app_config_state(base_dir_, cfg_);
+    }
 }
 
 void OverlayWindow::update_window_size() {
     if (!hwnd_) return;
     int w = 400, h = 240;
     compute_overlay_size(cfg_, w, h);
+    clamp_position_to_virtual_screen(w, h);
     SetWindowPos(hwnd_, HWND_TOPMOST, cfg_.display.x, cfg_.display.y, w, h,
                  SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
 void OverlayWindow::sync_config_in_memory() {
     sync_visual_states();
-    set_click_through(cfg_.display.click_through);
+    set_click_through(cfg_.display.click_through, false);
     update_window_size();
-    bool need_audio = false;
-    for (const auto& k : cfg_.keys) {
-        if (k.key_type == "kps_visualizer" && k.viz_source == "audio") {
-            need_audio = true;
-            break;
-        }
-    }
-    if (need_audio) {
+    if (has_audio_visualizer_) {
         AudioCaptureNative::instance().start();
+    } else {
+        AudioCaptureNative::instance().stop();
     }
     dirty_ = true;
+    ensure_timer();
     render();
 }
 
@@ -168,6 +318,13 @@ void OverlayWindow::reset_counters() {
     stats_.reset_peak();
     save_profile_counters(base_dir_, cfg_);
     dirty_ = true;
+    ensure_timer();
+    render();
+}
+
+void OverlayWindow::clear_rain() {
+    rain_.clear();
+    dirty_ = true;
     render();
 }
 
@@ -176,7 +333,17 @@ void OverlayWindow::on_input(const std::string& key_code, bool pressed) {
 
     if (pressed) {
         stats_.record_press();
-        viz_click_times_.push_back(std::chrono::steady_clock::now());
+        if (has_kps_visualizer_) {
+            const auto now = std::chrono::steady_clock::now();
+            while (!viz_click_times_.empty() &&
+                   std::chrono::duration<double>(now - viz_click_times_.front()).count() > 2.0) {
+                viz_click_times_.pop_front();
+            }
+            if (viz_click_times_.size() >= kMaxVizClicks) {
+                viz_click_times_.pop_front();
+            }
+            viz_click_times_.push_back(now);
+        }
         rain_.on_key_press(cfg_, key_code);
     } else {
         rain_.on_key_release(key_code);
@@ -195,9 +362,18 @@ void OverlayWindow::on_input(const std::string& key_code, bool pressed) {
             dirty_ = true;
         }
     }
+
+    if (is_visible()) {
+        ensure_timer();
+    }
 }
 
 void OverlayWindow::on_timer_tick() {
+    if (!hwnd_ || !IsWindowVisible(hwnd_)) {
+        stop_timer();
+        return;
+    }
+
     bool animating = false;
 
     for (size_t i = 0; i < cfg_.keys.size() && i < key_states_.size(); ++i) {
@@ -224,37 +400,63 @@ void OverlayWindow::on_timer_tick() {
     }
 
     // Update visualizer spectrum if any kps_visualizer key exists
-    for (const auto& k : cfg_.keys) {
-        if (k.key_type != "kps_visualizer") continue;
-        int n_bars = std::max(4, k.viz_bar_count);
-        float smooth = std::clamp(k.viz_smoothing / 100.0f, 0.0f, 0.95f);
-        if (k.viz_source == "audio") {
-            auto& ac = AudioCaptureNative::instance();
-            if (!ac.is_running()) ac.start();
-            int sr = 48000;
-            bool ok = ac.get_pcm_frame(pcm_scratch_, sr);
-            spectrum_.process_audio(ok ? pcm_scratch_ : std::vector<float>{}, sr, n_bars, smooth, true,
-                                    viz_bars_, viz_peaks_);
-        } else {
-            auto now = std::chrono::steady_clock::now();
-            while (!viz_click_times_.empty() &&
-                   std::chrono::duration<double>(now - viz_click_times_.front()).count() > 2.0) {
-                viz_click_times_.pop_front();
+    if (has_audio_visualizer_ || has_kps_visualizer_) {
+        auto has_active_bars = [this]() -> bool {
+            for (float v : viz_bars_) {
+                if (v > 0.001f) return true;
             }
-            std::vector<double> ages;
-            ages.reserve(viz_click_times_.size());
-            for (const auto& tp : viz_click_times_) {
-                ages.push_back(std::chrono::duration<double>(now - tp).count());
+            for (float v : viz_peaks_) {
+                if (v > 0.001f) return true;
             }
-            spectrum_.process_kps(ages, n_bars, smooth, true, viz_bars_, viz_peaks_);
+            return false;
+        };
+
+        for (const auto& k : cfg_.keys) {
+            if (k.key_type != "kps_visualizer") continue;
+            int n_bars = std::max(4, k.viz_bar_count);
+            float smooth = std::clamp(k.viz_smoothing / 100.0f, 0.0f, 0.95f);
+            const bool was_active = has_active_bars();
+            if (k.viz_source == "audio") {
+                static const std::vector<float> kEmptyPcm;
+                auto& ac = AudioCaptureNative::instance();
+                if (!ac.is_running()) ac.start();
+                int sr = 48000;
+                bool ok = ac.get_pcm_frame(pcm_scratch_, sr);
+                const bool active_pcm = ok && !pcm_scratch_.empty();
+                spectrum_.process_audio(active_pcm ? pcm_scratch_ : kEmptyPcm, sr, n_bars, smooth, true,
+                                        viz_bars_, viz_peaks_);
+                if (active_pcm || was_active || has_active_bars()) {
+                    animating = true;
+                }
+            } else {
+                auto now = std::chrono::steady_clock::now();
+                while (!viz_click_times_.empty() &&
+                       std::chrono::duration<double>(now - viz_click_times_.front()).count() > 2.0) {
+                    viz_click_times_.pop_front();
+                }
+                if (!viz_click_times_.empty() || was_active) {
+                    viz_ages_.clear();
+                    viz_ages_.reserve(viz_click_times_.size());
+                    for (const auto& tp : viz_click_times_) {
+                        viz_ages_.push_back(std::chrono::duration<double>(now - tp).count());
+                    }
+                    spectrum_.process_kps(viz_ages_, n_bars, smooth, true, viz_bars_, viz_peaks_);
+                    if (!viz_click_times_.empty() || was_active || has_active_bars()) {
+                        animating = true;
+                    }
+                }
+            }
+            break;
         }
-        animating = true;
-        break;
     }
 
     if (dirty_ || animating) {
         dirty_ = false;
         render();
+    }
+
+    if (!animating && !dirty_ && cur_kps == 0 && !has_audio_visualizer_) {
+        stop_timer();
     }
 }
 
@@ -267,22 +469,16 @@ void OverlayWindow::render() {
     int h = std::max(1, static_cast<int>(rc.bottom - rc.top));
 
     HDC screen_dc = GetDC(nullptr);
-    HDC mem_dc = CreateCompatibleDC(screen_dc);
+    if (!screen_dc) return;
 
-    BITMAPINFO bmi{};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h;  // top-down DIB
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void* bits = nullptr;
-    HBITMAP dib = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    HGDIOBJ old_bmp = SelectObject(mem_dc, dib);
+    if (!ensure_surface(screen_dc, w, h)) {
+        ReleaseDC(nullptr, screen_dc);
+        return;
+    }
 
     {
-        Gdiplus::Graphics g(mem_dc);
+        Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(dib_bits_));
+        Gdiplus::Graphics g(&bmp);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
@@ -294,7 +490,7 @@ void OverlayWindow::render() {
             BYTE a = static_cast<BYTE>(std::clamp(static_cast<int>(bar.color.a * bar.opacity), 0, 255));
             if (a == 0 || bar.height <= 0.5f) continue;
 
-            float bw = static_cast<float>(bar.border_width);
+            float bw = static_cast<float>(std::max(0, bar.border_width));
             float draw_w = std::max(1.0f, bar.width - 2.0f * bw);
             float draw_x = bar.cx - bar.width * 0.5f + bw;
             float draw_top = bar.down ? (bar.anchor_y + bw) : (bar.anchor_y - bw - bar.height);
@@ -315,19 +511,22 @@ void OverlayWindow::render() {
                 if (i < key_states_.size() && key_states_[i].pressed) ++active_count;
             }
         }
-        int cur_kps = stats_.current_kps();
-        int max_kps = stats_.peak_kps();
-        int cur_bpm = stats_.current_bpm();
+        int cur_kps = 0;
+        int max_kps = 0;
+        int cur_bpm = 0;
+        stats_.snapshot(cur_kps, max_kps, cur_bpm);
 
         Gdiplus::StringFormat fmt;
         fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
         fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        static const std::wstring kEmptyWide;
 
         // 2. Draw keys
         for (size_t i = 0; i < cfg_.keys.size(); ++i) {
             const auto& k = cfg_.keys[i];
             const bool is_pressed = (i < key_states_.size()) && key_states_[i].pressed;
             const float scale = (i < key_states_.size()) ? key_states_[i].scale : 1.0f;
+            const std::wstring& wlabel = (i < key_states_.size()) ? key_states_[i].label_wide : kEmptyWide;
 
             RectI r = compute_key_display_rect(k, cfg_.display.grid_size, cfg_.display.key_spacing);
             float cx = r.x + r.w * 0.5f;
@@ -362,22 +561,25 @@ void OverlayWindow::render() {
                 float max_h_pct = std::clamp(k.viz_max_height, 10, 100) / 100.0f;
                 float gap = static_cast<float>(std::max(0, k.viz_bar_gap));
 
-                std::vector<float> bars = viz_bars_;
-                std::vector<float> peaks = viz_peaks_;
-                if (bars.empty()) {
-                    bars.assign(static_cast<size_t>(std::max(4, k.viz_bar_count)), 0.0f);
-                    peaks.assign(bars.size(), 0.0f);
-                }
-                if (k.viz_mirror) {
-                    std::vector<float> mb(bars.rbegin(), bars.rend());
-                    mb.insert(mb.end(), bars.begin(), bars.end());
-                    bars = std::move(mb);
-                    std::vector<float> mp(peaks.rbegin(), peaks.rend());
-                    mp.insert(mp.end(), peaks.begin(), peaks.end());
-                    peaks = std::move(mp);
+                viz_draw_bars_.clear();
+                viz_draw_peaks_.clear();
+                if (viz_bars_.empty()) {
+                    const size_t n_default = static_cast<size_t>(std::max(4, k.viz_bar_count));
+                    viz_draw_bars_.assign(k.viz_mirror ? n_default * 2 : n_default, 0.0f);
+                    viz_draw_peaks_.assign(viz_draw_bars_.size(), 0.0f);
+                } else if (k.viz_mirror) {
+                    viz_draw_bars_.reserve(viz_bars_.size() * 2);
+                    viz_draw_bars_.insert(viz_draw_bars_.end(), viz_bars_.rbegin(), viz_bars_.rend());
+                    viz_draw_bars_.insert(viz_draw_bars_.end(), viz_bars_.begin(), viz_bars_.end());
+                    viz_draw_peaks_.reserve(viz_peaks_.size() * 2);
+                    viz_draw_peaks_.insert(viz_draw_peaks_.end(), viz_peaks_.rbegin(), viz_peaks_.rend());
+                    viz_draw_peaks_.insert(viz_draw_peaks_.end(), viz_peaks_.begin(), viz_peaks_.end());
+                } else {
+                    viz_draw_bars_.assign(viz_bars_.begin(), viz_bars_.end());
+                    viz_draw_peaks_.assign(viz_peaks_.begin(), viz_peaks_.end());
                 }
 
-                int actual_n = static_cast<int>(bars.size());
+                int actual_n = static_cast<int>(viz_draw_bars_.size());
                 float total_gap = gap * std::max(0, actual_n - 1);
                 float bar_w = std::max(1.5f, (draw_w - total_gap) / std::max(1, actual_n));
                 auto lerp_c = [&](float t, int boost = 0) -> Gdiplus::Color {
@@ -391,21 +593,50 @@ void OverlayWindow::render() {
 
                 g.SetClip(Gdiplus::RectF(r.x + margin, r.y + margin, draw_w, draw_h));
                 if (k.viz_style == "wave" && actual_n >= 2) {
-                    std::vector<Gdiplus::PointF> pts;
-                    pts.reserve(static_cast<size_t>(actual_n) + 2);
+                    wave_pts_.clear();
+                    wave_pts_.reserve(static_cast<size_t>(actual_n));
                     float step_x = draw_w / static_cast<float>(actual_n - 1);
                     for (int bi = 0; bi < actual_n; ++bi) {
                         float px = r.x + margin + bi * step_x;
-                        float py = r.y + r.h - margin - draw_h * max_h_pct * std::clamp(bars[static_cast<size_t>(bi)], 0.0f, 1.0f);
-                        pts.emplace_back(px, py);
+                        float py = r.y + r.h - margin - draw_h * max_h_pct * std::clamp(viz_draw_bars_[static_cast<size_t>(bi)], 0.0f, 1.0f);
+                        wave_pts_.emplace_back(px, py);
                     }
                     Gdiplus::Pen wave_pen(lerp_c(0.5f, 40), 2.0f);
-                    g.DrawCurve(&wave_pen, pts.data(), actual_n);
+                    g.DrawCurve(&wave_pen, wave_pts_.data(), actual_n);
+                } else if (k.viz_style == "led") {
+                    constexpr float seg_h = 3.0f;
+                    constexpr float seg_gap = 2.0f;
+                    const float step_y = seg_h + seg_gap;
+                    const float max_bar_h = draw_h * max_h_pct;
+                    const int max_segs = std::max(1, static_cast<int>(max_bar_h / step_y));
+
+                    for (int bi = 0; bi < actual_n; ++bi) {
+                        float t_x = actual_n > 1 ? static_cast<float>(bi) / (actual_n - 1) : 0.0f;
+                        float val = std::clamp(viz_draw_bars_[static_cast<size_t>(bi)], 0.0f, 1.0f);
+                        float bx = r.x + margin + bi * (bar_w + gap);
+                        int lit_segs = static_cast<int>(std::round(val * static_cast<float>(max_segs)));
+                        for (int si = 0; si < lit_segs; ++si) {
+                            float t_y = max_segs > 1 ? static_cast<float>(si) / (max_segs - 1) : t_x;
+                            float sy = r.y + r.h - margin - (si + 1) * step_y + seg_gap;
+                            Gdiplus::SolidBrush sbrush(lerp_c(t_y));
+                            g.FillRectangle(&sbrush, bx, sy, bar_w, seg_h);
+                        }
+                        if (k.viz_show_peaks && static_cast<size_t>(bi) < viz_draw_peaks_.size() &&
+                            viz_draw_peaks_[static_cast<size_t>(bi)] > 0.02f) {
+                            float pval = std::clamp(viz_draw_peaks_[static_cast<size_t>(bi)], 0.0f, 1.0f);
+                            int pseg = std::clamp(
+                                static_cast<int>(std::round(pval * static_cast<float>(max_segs))) - 1,
+                                0, max_segs - 1);
+                            float py = r.y + r.h - margin - (pseg + 1) * step_y + seg_gap;
+                            Gdiplus::SolidBrush pbrush(lerp_c(1.0f, 80));
+                            g.FillRectangle(&pbrush, bx, py, bar_w, seg_h);
+                        }
+                    }
                 } else {
                     float cap_h = std::clamp(draw_h * 0.045f, 2.0f, 3.5f);
                     for (int bi = 0; bi < actual_n; ++bi) {
                         float t = actual_n > 1 ? static_cast<float>(bi) / (actual_n - 1) : 0.0f;
-                        float val = std::clamp(bars[static_cast<size_t>(bi)], 0.0f, 1.0f);
+                        float val = std::clamp(viz_draw_bars_[static_cast<size_t>(bi)], 0.0f, 1.0f);
                         float bx = r.x + margin + bi * (bar_w + gap);
                         float bh = draw_h * max_h_pct * val;
                         if (bh > 0.5f) {
@@ -415,8 +646,9 @@ void OverlayWindow::render() {
                             add_rounded_rect(bp, bx, by, bar_w, bh, std::min(bar_w * 0.5f, 3.0f));
                             g.FillPath(&bbrush, &bp);
                         }
-                        if (k.viz_show_peaks && static_cast<size_t>(bi) < peaks.size() && peaks[static_cast<size_t>(bi)] > 0.02f) {
-                            float py = r.y + r.h - margin - draw_h * max_h_pct * std::clamp(peaks[static_cast<size_t>(bi)], 0.0f, 1.0f) - cap_h;
+                        if (k.viz_show_peaks && static_cast<size_t>(bi) < viz_draw_peaks_.size() &&
+                            viz_draw_peaks_[static_cast<size_t>(bi)] > 0.02f) {
+                            float py = r.y + r.h - margin - draw_h * max_h_pct * std::clamp(viz_draw_peaks_[static_cast<size_t>(bi)], 0.0f, 1.0f) - cap_h;
                             py = std::clamp(py, r.y + margin, r.y + r.h - margin - cap_h);
                             Gdiplus::SolidBrush pbrush(lerp_c(t, 80));
                             g.FillRectangle(&pbrush, bx, py, bar_w, cap_h);
@@ -426,66 +658,52 @@ void OverlayWindow::render() {
                 g.ResetClip();
 
                 if (k.viz_show_name) {
-                    std::string label = !k.nickname.empty() ? k.nickname : (k.display_name.empty() ? "VIZ" : k.display_name);
                     Gdiplus::SolidBrush text_brush(
                         Gdiplus::Color(k.text_color.a, k.text_color.r, k.text_color.g, k.text_color.b));
-                    int style = k.font_bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
-                    Gdiplus::Font title_font(L"Segoe UI", static_cast<Gdiplus::REAL>(std::max(6, k.font_size)),
-                                             style, Gdiplus::UnitPoint);
-                    std::wstring wlabel = utf8_to_wide(label);
+                    Gdiplus::Font* title_font = get_font(k.font_size, k.font_bold);
                     Gdiplus::RectF label_rect(static_cast<float>(r.x),
                                               static_cast<float>(r.y + k.text_offset_y),
                                               static_cast<float>(r.w),
                                               static_cast<float>(r.h) * 0.4f);
-                    g.DrawString(wlabel.c_str(), -1, &title_font, label_rect, &fmt, &text_brush);
+                    g.DrawString(wlabel.c_str(), -1, title_font, label_rect, &fmt, &text_brush);
                 }
                 g.Restore(state);
                 continue;
             }
 
-            std::string label = !k.nickname.empty() ? k.nickname : k.display_name;
             std::string val_str;
             if (k.key_type == "normal") {
                 val_str = std::to_string(k.counter);
             } else if (k.key_type == "kps") {
-                if (label.empty()) label = "KPS";
                 val_str = std::to_string(cur_kps);
             } else if (k.key_type == "max_kps") {
-                if (label.empty()) label = "MAX";
                 val_str = std::to_string(max_kps);
             } else if (k.key_type == "bpm") {
-                if (label.empty()) label = "BPM";
                 val_str = std::to_string(cur_bpm);
             } else if (k.key_type == "total_clicks") {
-                if (label.empty()) label = "TOTAL";
                 val_str = std::to_string(total_clicks);
             } else if (k.key_type == "active_keys_count") {
-                if (label.empty()) label = "ACTIVE";
                 val_str = std::to_string(active_count);
             }
 
             Gdiplus::SolidBrush text_brush(
                 Gdiplus::Color(k.text_color.a, k.text_color.r, k.text_color.g, k.text_color.b));
-            int style = k.font_bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
-            Gdiplus::Font title_font(L"Segoe UI", static_cast<Gdiplus::REAL>(std::max(6, k.font_size)),
-                                     style, Gdiplus::UnitPoint);
+            Gdiplus::Font* title_font = get_font(k.font_size, k.font_bold);
 
-            std::wstring wlabel = utf8_to_wide(label);
             Gdiplus::RectF label_rect(static_cast<float>(r.x),
                                       static_cast<float>(r.y + k.text_offset_y),
                                       static_cast<float>(r.w),
                                       static_cast<float>(r.h));
-            g.DrawString(wlabel.c_str(), -1, &title_font, label_rect, &fmt, &text_brush);
+            g.DrawString(wlabel.c_str(), -1, title_font, label_rect, &fmt, &text_brush);
 
             if (k.show_counter || k.key_type != "normal") {
-                Gdiplus::Font val_font(L"Segoe UI", static_cast<Gdiplus::REAL>(std::max(6, k.counter_size)),
-                                       style, Gdiplus::UnitPoint);
+                Gdiplus::Font* val_font = get_font(k.counter_size, k.font_bold);
                 std::wstring wval = utf8_to_wide(val_str);
                 Gdiplus::RectF val_rect(static_cast<float>(r.x + k.counter_offset_x),
                                         static_cast<float>(r.y + k.counter_offset_y),
                                         static_cast<float>(r.w),
                                         static_cast<float>(r.h));
-                g.DrawString(wval.c_str(), -1, &val_font, val_rect, &fmt, &text_brush);
+                g.DrawString(wval.c_str(), -1, val_font, val_rect, &fmt, &text_brush);
             }
 
             g.Restore(state);
@@ -499,11 +717,7 @@ void OverlayWindow::render() {
     bf.SourceConstantAlpha = 255;
     bf.AlphaFormat = AC_SRC_ALPHA;
 
-    UpdateLayeredWindow(hwnd_, screen_dc, nullptr, &sz, mem_dc, &pt_src, 0, &bf, ULW_ALPHA);
-
-    SelectObject(mem_dc, old_bmp);
-    DeleteObject(dib);
-    DeleteDC(mem_dc);
+    UpdateLayeredWindow(hwnd_, screen_dc, nullptr, &sz, mem_dc_, &pt_src, 0, &bf, ULW_ALPHA);
     ReleaseDC(nullptr, screen_dc);
 }
 
@@ -522,6 +736,11 @@ LRESULT CALLBACK OverlayWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
 }
 
 LRESULT OverlayWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (wm_taskbar_created_ != 0 && msg == wm_taskbar_created_) {
+        if (tray_cb_) tray_cb_(kCmdTaskbarCreated);
+        return 0;
+    }
+
     switch (msg) {
         case WM_TIMER:
             if (wParam == kTimerId) on_timer_tick();
@@ -559,11 +778,20 @@ LRESULT OverlayWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
 
+        case WM_CAPTURECHANGED:
+            if (dragging_) {
+                dragging_ = false;
+                if (cfg_.display.x != win_start_pos_.x || cfg_.display.y != win_start_pos_.y) {
+                    save_app_config_state(base_dir_, cfg_);
+                }
+            }
+            return 0;
+
         case WM_TRAYICON:
             if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
                 if (tray_cb_) tray_cb_(0);
             } else if (lParam == WM_LBUTTONDBLCLK) {
-                if (tray_cb_) tray_cb_(1000);
+                if (tray_cb_) tray_cb_(kCmdOpenEditor);
             }
             return 0;
 
@@ -572,7 +800,14 @@ LRESULT OverlayWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_DESTROY:
+            stop_timer();
             PostQuitMessage(0);
+            return 0;
+
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+            hwnd_ = nullptr;
+            timer_running_ = false;
             return 0;
 
         default:

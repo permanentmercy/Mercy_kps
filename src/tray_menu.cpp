@@ -25,6 +25,12 @@ void TrayMenu::destroy() {
     }
 }
 
+void TrayMenu::recreate_icon() {
+    if (added_) {
+        Shell_NotifyIconW(NIM_ADD, &nid_);
+    }
+}
+
 void TrayMenu::show_context_menu(HWND owner, bool overlay_visible, const AppConfig& cfg) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
@@ -55,9 +61,22 @@ void TrayMenu::show_context_menu(HWND owner, bool overlay_visible, const AppConf
 
     POINT pt{};
     GetCursorPos(&pt);
+
+    const LONG_PTR orig_ex = GetWindowLongPtrW(owner, GWL_EXSTYLE);
+    const bool had_noactivate = (orig_ex & WS_EX_NOACTIVATE) != 0;
+    if (had_noactivate) {
+        SetWindowLongPtrW(owner, GWL_EXSTYLE, orig_ex & ~WS_EX_NOACTIVATE);
+    }
+
     SetForegroundWindow(owner);
     TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, owner, nullptr);
     PostMessageW(owner, WM_NULL, 0, 0);
+
+    if (had_noactivate) {
+        const LONG_PTR cur_ex = GetWindowLongPtrW(owner, GWL_EXSTYLE);
+        SetWindowLongPtrW(owner, GWL_EXSTYLE, cur_ex | WS_EX_NOACTIVATE);
+    }
+
     DestroyMenu(menu);
 }
 

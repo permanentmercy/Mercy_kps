@@ -1,8 +1,98 @@
 #include "input_hook.hpp"
 
-#include <algorithm>
+#include <array>
 
 namespace mercy {
+namespace {
+
+constexpr const char* kMouseButtonNames[5] = {
+    "mouse_left",
+    "mouse_right",
+    "mouse_middle",
+    "mouse_x1",
+    "mouse_x2",
+};
+
+constexpr std::array<const char*, 256> build_vk_table() {
+    std::array<const char*, 256> t{};
+
+    t['A'] = "a"; t['B'] = "b"; t['C'] = "c"; t['D'] = "d"; t['E'] = "e";
+    t['F'] = "f"; t['G'] = "g"; t['H'] = "h"; t['I'] = "i"; t['J'] = "j";
+    t['K'] = "k"; t['L'] = "l"; t['M'] = "m"; t['N'] = "n"; t['O'] = "o";
+    t['P'] = "p"; t['Q'] = "q"; t['R'] = "r"; t['S'] = "s"; t['T'] = "t";
+    t['U'] = "u"; t['V'] = "v"; t['W'] = "w"; t['X'] = "x"; t['Y'] = "y";
+    t['Z'] = "z";
+
+    t['0'] = "0"; t['1'] = "1"; t['2'] = "2"; t['3'] = "3"; t['4'] = "4";
+    t['5'] = "5"; t['6'] = "6"; t['7'] = "7"; t['8'] = "8"; t['9'] = "9";
+
+    t[VK_NUMPAD0] = "num_0"; t[VK_NUMPAD1] = "num_1"; t[VK_NUMPAD2] = "num_2";
+    t[VK_NUMPAD3] = "num_3"; t[VK_NUMPAD4] = "num_4"; t[VK_NUMPAD5] = "num_5";
+    t[VK_NUMPAD6] = "num_6"; t[VK_NUMPAD7] = "num_7"; t[VK_NUMPAD8] = "num_8";
+    t[VK_NUMPAD9] = "num_9";
+
+    t[VK_MULTIPLY] = "num_*";
+    t[VK_ADD] = "num_+";
+    t[VK_SUBTRACT] = "num_-";
+    t[VK_DECIMAL] = "num_.";
+    t[VK_DIVIDE] = "num_/";
+
+    t[VK_F1] = "f1";   t[VK_F2] = "f2";   t[VK_F3] = "f3";   t[VK_F4] = "f4";
+    t[VK_F5] = "f5";   t[VK_F6] = "f6";   t[VK_F7] = "f7";   t[VK_F8] = "f8";
+    t[VK_F9] = "f9";   t[VK_F10] = "f10"; t[VK_F11] = "f11"; t[VK_F12] = "f12";
+    t[VK_F13] = "f13"; t[VK_F14] = "f14"; t[VK_F15] = "f15"; t[VK_F16] = "f16";
+    t[VK_F17] = "f17"; t[VK_F18] = "f18"; t[VK_F19] = "f19"; t[VK_F20] = "f20";
+    t[VK_F21] = "f21"; t[VK_F22] = "f22"; t[VK_F23] = "f23"; t[VK_F24] = "f24";
+
+    t[VK_SPACE] = "space";
+    t[VK_RETURN] = "enter";
+    t[VK_BACK] = "backspace";
+    t[VK_TAB] = "tab";
+    t[VK_ESCAPE] = "esc";
+    t[VK_CAPITAL] = "caps_lock";
+    t[VK_NUMLOCK] = "num_lock";
+    t[VK_SCROLL] = "scroll_lock";
+    t[VK_SNAPSHOT] = "print_screen";
+    t[VK_PAUSE] = "pause";
+    t[VK_LWIN] = "win_l";
+    t[VK_RWIN] = "win_r";
+    t[VK_LSHIFT] = "shift_l";
+    t[VK_RSHIFT] = "shift_r";
+    t[VK_SHIFT] = "shift";
+    t[VK_LCONTROL] = "ctrl_l";
+    t[VK_RCONTROL] = "ctrl_r";
+    t[VK_CONTROL] = "ctrl";
+    t[VK_LMENU] = "alt_l";
+    t[VK_RMENU] = "alt_r";
+    t[VK_MENU] = "alt";
+    t[VK_UP] = "up";
+    t[VK_DOWN] = "down";
+    t[VK_LEFT] = "left";
+    t[VK_RIGHT] = "right";
+    t[VK_PRIOR] = "page_up";
+    t[VK_NEXT] = "page_down";
+    t[VK_INSERT] = "insert";
+    t[VK_DELETE] = "delete";
+    t[VK_HOME] = "home";
+    t[VK_END] = "end";
+    t[VK_OEM_1] = ";";
+    t[VK_OEM_PLUS] = "=";
+    t[VK_OEM_COMMA] = ",";
+    t[VK_OEM_MINUS] = "-";
+    t[VK_OEM_PERIOD] = ".";
+    t[VK_OEM_2] = "/";
+    t[VK_OEM_3] = "`";
+    t[VK_OEM_4] = "[";
+    t[VK_OEM_5] = "\\";
+    t[VK_OEM_6] = "]";
+    t[VK_OEM_7] = "'";
+
+    return t;
+}
+
+constexpr auto kVkTable = build_vk_table();
+
+}  // namespace
 
 InputHook* InputHook::instance_ = nullptr;
 
@@ -20,18 +110,27 @@ InputHook::~InputHook() { stop(); }
 bool InputHook::start(Callback cb) {
     if (running_) return true;
     callback_ = std::move(cb);
-    pressed_keys_.clear();
+    pressed_vks_.reset();
+    pressed_mouse_mask_ = 0;
     instance_ = this;
 
     HMODULE hmod = GetModuleHandleW(nullptr);
     kb_hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, hmod, 0);
     mouse_hook_ = SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, hmod, 0);
-    running_ = (kb_hook_ != nullptr);
-    return running_;
+    if (!kb_hook_) {
+        if (mouse_hook_) {
+            UnhookWindowsHookEx(mouse_hook_);
+            mouse_hook_ = nullptr;
+        }
+        if (instance_ == this) instance_ = nullptr;
+        running_ = false;
+        return false;
+    }
+    running_ = true;
+    return true;
 }
 
 void InputHook::stop() {
-    if (!running_) return;
     reset_pressed();
     if (kb_hook_) {
         UnhookWindowsHookEx(kb_hook_);
@@ -46,72 +145,64 @@ void InputHook::stop() {
 }
 
 void InputHook::reset_pressed() {
-    auto copy = pressed_keys_;
-    pressed_keys_.clear();
-    if (callback_) {
-        for (const auto& k : copy) callback_(k, false);
+    const auto vks = pressed_vks_;
+    const uint8_t mouse = pressed_mouse_mask_;
+    pressed_vks_.reset();
+    pressed_mouse_mask_ = 0;
+    if (!callback_) return;
+
+    if (vks.any()) {
+        for (size_t vk = 0; vk < vks.size(); ++vk) {
+            if (vks.test(vk)) {
+                if (const char* code = vk_to_key_code(static_cast<DWORD>(vk), 0)) {
+                    callback_(code, false);
+                }
+            }
+        }
+    }
+    if (mouse != 0) {
+        for (uint8_t i = 0; i < 5; ++i) {
+            if ((mouse & static_cast<uint8_t>(1u << i)) != 0) {
+                callback_(kMouseButtonNames[i], false);
+            }
+        }
     }
 }
 
-void InputHook::handle_event(const std::string& code, bool pressed) {
-    if (code.empty() || !callback_) return;
+void InputHook::handle_vk_event(DWORD vk, DWORD flags, bool pressed) {
+    if (vk >= 256 || !callback_) return;
+    const char* code = vk_to_key_code(vk, flags);
+    if (!code) return;
+    const size_t idx = static_cast<size_t>(vk);
     if (pressed) {
-        if (pressed_keys_.contains(code)) return;
-        pressed_keys_.insert(code);
+        if (pressed_vks_.test(idx)) return;
+        pressed_vks_.set(idx);
         callback_(code, true);
     } else {
-        if (!pressed_keys_.erase(code)) return;
+        if (!pressed_vks_.test(idx)) return;
+        pressed_vks_.reset(idx);
         callback_(code, false);
     }
 }
 
-std::string InputHook::vk_to_key_code(DWORD vk, DWORD flags) {
-    if (vk >= 'A' && vk <= 'Z') return std::string(1, static_cast<char>(vk - 'A' + 'a'));
-    if (vk >= '0' && vk <= '9') return std::string(1, static_cast<char>(vk));
-    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return "num_" + std::to_string(vk - VK_NUMPAD0);
-    if (vk >= VK_F1 && vk <= VK_F12) return "f" + std::to_string(vk - VK_F1 + 1);
-
-    switch (vk) {
-        case VK_SPACE: return "space";
-        case VK_RETURN: return "enter";
-        case VK_BACK: return "backspace";
-        case VK_TAB: return "tab";
-        case VK_ESCAPE: return "esc";
-        case VK_CAPITAL: return "caps_lock";
-        case VK_LSHIFT: return "shift_l";
-        case VK_RSHIFT: return "shift_r";
-        case VK_SHIFT: return "shift";
-        case VK_LCONTROL: return "ctrl_l";
-        case VK_RCONTROL: return "ctrl_r";
-        case VK_CONTROL: return "ctrl";
-        case VK_LMENU: return "alt_l";
-        case VK_RMENU: return "alt_r";
-        case VK_MENU: return "alt";
-        case VK_UP: return "up";
-        case VK_DOWN: return "down";
-        case VK_LEFT: return "left";
-        case VK_RIGHT: return "right";
-        case VK_PRIOR: return "page_up";
-        case VK_NEXT: return "page_down";
-        case VK_INSERT: return "insert";
-        case VK_DELETE: return "delete";
-        case VK_HOME: return "home";
-        case VK_END: return "end";
-        case VK_OEM_1: return ";";
-        case VK_OEM_PLUS: return "=";
-        case VK_OEM_COMMA: return ",";
-        case VK_OEM_MINUS: return "-";
-        case VK_OEM_PERIOD: return ".";
-        case VK_OEM_2: return "/";
-        case VK_OEM_3: return "`";
-        case VK_OEM_4: return "[";
-        case VK_OEM_5: return "\\";
-        case VK_OEM_6: return "]";
-        case VK_OEM_7: return "'";
-        default: break;
+void InputHook::handle_mouse_event(uint8_t button_idx, bool pressed) {
+    if (button_idx >= 5 || !callback_) return;
+    const uint8_t bit = static_cast<uint8_t>(1u << button_idx);
+    if (pressed) {
+        if ((pressed_mouse_mask_ & bit) != 0) return;
+        pressed_mouse_mask_ |= bit;
+        callback_(kMouseButtonNames[button_idx], true);
+    } else {
+        if ((pressed_mouse_mask_ & bit) == 0) return;
+        pressed_mouse_mask_ &= static_cast<uint8_t>(~bit);
+        callback_(kMouseButtonNames[button_idx], false);
     }
+}
+
+const char* InputHook::vk_to_key_code(DWORD vk, DWORD flags) {
     (void)flags;
-    return {};
+    if (vk >= kVkTable.size()) return nullptr;
+    return kVkTable[static_cast<size_t>(vk)];
 }
 
 LRESULT CALLBACK InputHook::kb_proc(int nCode, WPARAM wParam, LPARAM lParam) {
@@ -120,8 +211,7 @@ LRESULT CALLBACK InputHook::kb_proc(int nCode, WPARAM wParam, LPARAM lParam) {
         const bool is_down = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
         const bool is_up = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
         if (is_down || is_up) {
-            std::string code = vk_to_key_code(info->vkCode, info->flags);
-            instance_->handle_event(code, is_down);
+            instance_->handle_vk_event(info->vkCode, info->flags, is_down);
         }
     }
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -131,20 +221,28 @@ LRESULT CALLBACK InputHook::mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) 
     if (nCode == HC_ACTION && instance_) {
         const auto* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
         switch (wParam) {
-            case WM_LBUTTONDOWN: instance_->handle_event("mouse_left", true); break;
-            case WM_LBUTTONUP: instance_->handle_event("mouse_left", false); break;
-            case WM_RBUTTONDOWN: instance_->handle_event("mouse_right", true); break;
-            case WM_RBUTTONUP: instance_->handle_event("mouse_right", false); break;
-            case WM_MBUTTONDOWN: instance_->handle_event("mouse_middle", true); break;
-            case WM_MBUTTONUP: instance_->handle_event("mouse_middle", false); break;
+            case WM_LBUTTONDOWN: instance_->handle_mouse_event(0, true); break;
+            case WM_LBUTTONUP:   instance_->handle_mouse_event(0, false); break;
+            case WM_RBUTTONDOWN: instance_->handle_mouse_event(1, true); break;
+            case WM_RBUTTONUP:   instance_->handle_mouse_event(1, false); break;
+            case WM_MBUTTONDOWN: instance_->handle_mouse_event(2, true); break;
+            case WM_MBUTTONUP:   instance_->handle_mouse_event(2, false); break;
             case WM_XBUTTONDOWN: {
                 WORD xbtn = HIWORD(info->mouseData);
-                instance_->handle_event(xbtn == XBUTTON1 ? "mouse_x1" : "mouse_x2", true);
+                if (xbtn == XBUTTON1) {
+                    instance_->handle_mouse_event(3, true);
+                } else if (xbtn == XBUTTON2) {
+                    instance_->handle_mouse_event(4, true);
+                }
                 break;
             }
             case WM_XBUTTONUP: {
                 WORD xbtn = HIWORD(info->mouseData);
-                instance_->handle_event(xbtn == XBUTTON1 ? "mouse_x1" : "mouse_x2", false);
+                if (xbtn == XBUTTON1) {
+                    instance_->handle_mouse_event(3, false);
+                } else if (xbtn == XBUTTON2) {
+                    instance_->handle_mouse_event(4, false);
+                }
                 break;
             }
             default: break;

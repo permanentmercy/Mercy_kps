@@ -10,9 +10,9 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 
 namespace {
 
@@ -27,15 +27,23 @@ LONG WINAPI unhandled_exception_handler(EXCEPTION_POINTERS* ep) {
     uintptr_t offset = (addr >= base) ? (addr - base) : addr;
 
     char buf[256]{};
-    std::snprintf(buf, sizeof(buf),
-                  "Unhandled exception 0x%08lX at offset 0x%llX",
-                  static_cast<unsigned long>(code),
-                  static_cast<unsigned long long>(offset));
+    int len = std::snprintf(buf, sizeof(buf) - 1,
+                            "Unhandled exception 0x%08lX at offset 0x%llX",
+                            static_cast<unsigned long>(code),
+                            static_cast<unsigned long long>(offset));
     mercy::log_error("crash", buf);
-    try {
-        std::ofstream out(g_crash_base_dir / "crash.txt", std::ios::binary | std::ios::app);
-        if (out) out << buf << "\n";
-    } catch (...) {
+    if (len > 0 && !g_crash_base_dir.empty()) {
+        int clamped = std::min<int>(len, static_cast<int>(sizeof(buf) - 2));
+        buf[clamped] = '\n';
+        buf[clamped + 1] = '\0';
+        std::wstring crash_path = (g_crash_base_dir / L"crash.txt").wstring();
+        HANDLE h = CreateFileW(crash_path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
+                               nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(h, buf, static_cast<DWORD>(clamped + 1), &written, nullptr);
+            CloseHandle(h);
+        }
     }
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -47,8 +55,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\MercyKPS_Native_SingleInstance_v2");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (HWND existing = FindWindowW(L"MercyKPS_NativeEditor", nullptr)) {
-            ShowWindow(existing, SW_RESTORE);
+        if (HWND existing = FindWindowW(L"MercyKPS_EditorWindow", nullptr)) {
+            ShowWindow(existing, SW_SHOW);
+            if (IsIconic(existing)) {
+                ShowWindow(existing, SW_RESTORE);
+            }
             SetForegroundWindow(existing);
         }
         CloseHandle(mutex);
@@ -69,6 +80,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     mercy::InputHook hook;
     mercy::EditorWindow editor(base_dir, cfg, overlay, hook);
 
+    auto start_or_stop_hook = [&]() {
+        if (cfg.enable_listener) {
+            hook.start([&](const std::string& code, bool pressed) {
+                overlay.on_input(code, pressed);
+            });
+        } else {
+            hook.stop();
+        }
+    };
+
     auto on_tray_cmd = [&](UINT cmd_id) {
         if (cmd_id == 0) {
             tray.show_context_menu(overlay.hwnd(), overlay.is_visible(), cfg);
@@ -86,6 +107,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
                 break;
             case mercy::kCmdToggleRain:
                 cfg.rain.enabled = !cfg.rain.enabled;
+                if (!cfg.rain.enabled) {
+                    overlay.clear_rain();
+                }
                 mercy::save_app_config_state(base_dir, cfg);
                 break;
             case mercy::kCmdToggleRainDir:
@@ -97,16 +121,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
                 break;
             case mercy::kCmdReloadConfig:
                 overlay.reload_config();
+                mercy::I18n::set_language(cfg.language);
+                start_or_stop_hook();
                 break;
             case mercy::kCmdOpenConfigDir:
                 ShellExecuteW(nullptr, L"open", base_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                break;
+            case mercy::kCmdTaskbarCreated:
+                tray.recreate_icon();
                 break;
             case mercy::kCmdExit:
                 mercy::log_info("app", "Shutting down MercyKPS Native");
                 editor.set_force_close(true);
                 editor.destroy();
-                mercy::save_app_config_state(base_dir, cfg);
-                mercy::save_profile_counters(base_dir, cfg);
                 PostQuitMessage(0);
                 break;
             default:
@@ -126,12 +153,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     }
 
     tray.create(overlay.hwnd(), hInstance, mercy::OverlayWindow::WM_TRAYICON);
-
-    if (cfg.enable_listener) {
-        hook.start([&](const std::string& code, bool pressed) {
-            overlay.on_input(code, pressed);
-        });
-    }
+    start_or_stop_hook();
 
     const bool silent = (lpCmdLine && wcsstr(lpCmdLine, L"--silent") != nullptr);
     if (!silent) {

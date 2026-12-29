@@ -7,11 +7,14 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace mercy {
+
+struct EditorFontCache;
 
 class EditorWindow {
 public:
@@ -43,6 +46,7 @@ private:
     struct ControlHit {
         int id = 0;
         RECT rc{};
+        RECT draw_rc{};
     };
 
     static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -51,6 +55,8 @@ private:
     // Layout & rendering
     void recompute_layout();
     void sync_edit_controls();
+    void ensure_backbuffer(HDC hdc, int w, int h);
+    void release_backbuffer();
     void paint();
     void paint_titlebar(void* g_ptr);
     void paint_sidebar(void* g_ptr);
@@ -85,6 +91,8 @@ private:
     void apply_format_painter_to(size_t target_idx);
     std::string generate_key_id() const;
     void save_and_sync_overlay();
+    void schedule_debounced_save();
+    void flush_debounced_save();
     void sync_listener_hook();
     KeyItem* primary_selected_key();
     const KeyItem* primary_selected_key() const;
@@ -100,8 +108,18 @@ private:
     HFONT edit_font_ = nullptr;
     HBRUSH edit_bg_brush_ = nullptr;
     ULONG_PTR gdip_token_ = 0;
+    std::unique_ptr<EditorFontCache> font_cache_;
+
+    HDC back_dc_ = nullptr;
+    HBITMAP back_bmp_ = nullptr;
+    HGDIOBJ back_old_bmp_ = nullptr;
+    int back_w_ = 0;
+    int back_h_ = 0;
+
     bool force_close_ = false;
     bool syncing_edits_ = false;
+    bool edit_undo_pushed_ = false;
+    bool save_debounce_pending_ = false;
     bool tracking_mouse_ = false;
 
     int client_w_ = 1040;
@@ -130,11 +148,14 @@ private:
     bool dragging_keys_ = false;
     bool drag_moved_ = false;
     POINT drag_start_pt_{};
+    int last_drag_gdx_ = 0;
+    int last_drag_gdy_ = 0;
     std::vector<std::pair<size_t, POINT>> drag_orig_positions_;
 
     bool marquee_active_ = false;
     POINT marquee_start_{};
     POINT marquee_curr_{};
+    std::set<size_t> marquee_base_selection_;
 
     bool format_painter_active_ = false;
     KeyItem format_painter_src_{};

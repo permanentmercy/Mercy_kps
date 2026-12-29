@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "app_config.hpp"
+#include "audio_spectrum.hpp"
 #include "i18n.hpp"
 #include "input_hook.hpp"
 #include "logger.hpp"
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -334,6 +336,13 @@ void test_key_code_matches() {
 
 void test_stats_engine() {
     mercy::StatsEngine stats;
+    int kps = -1;
+    int peak = -1;
+    int bpm = -1;
+    stats.snapshot(kps, peak, bpm);
+    ASSERT_EQ(kps, 0);
+    ASSERT_EQ(peak, 0);
+    ASSERT_EQ(bpm, 0);
     ASSERT_EQ(stats.current_kps(), 0);
     ASSERT_EQ(stats.peak_kps(), 0);
     ASSERT_EQ(stats.current_bpm(), 0);
@@ -341,26 +350,36 @@ void test_stats_engine() {
     for (int i = 0; i < 4; ++i) {
         stats.record_press();
     }
+    stats.snapshot(kps, peak, bpm);
+    ASSERT_EQ(kps, 4);
+    ASSERT_EQ(peak, 4);
+    ASSERT_EQ(bpm, 60);
     ASSERT_EQ(stats.current_kps(), 4);
     ASSERT_EQ(stats.peak_kps(), 4);
     ASSERT_EQ(stats.current_bpm(), 60);
 
     stats.record_press();
     stats.record_press();
+    stats.snapshot(kps, peak, bpm);
+    ASSERT_EQ(kps, 6);
+    ASSERT_EQ(peak, 6);
+    ASSERT_EQ(bpm, 90);
+
+    // reset_peak() preserves live KPS window
+    stats.reset_peak();
+    stats.snapshot(kps, peak, bpm);
+    ASSERT_EQ(kps, 6);
+    ASSERT_EQ(bpm, 90);
+    ASSERT_EQ(peak, 6);
     ASSERT_EQ(stats.current_kps(), 6);
-    ASSERT_EQ(stats.peak_kps(), 6);
     ASSERT_EQ(stats.current_bpm(), 90);
 
-    stats.reset_peak();
-    ASSERT_EQ(stats.current_kps(), 0);
-    ASSERT_EQ(stats.peak_kps(), 0);
-    ASSERT_EQ(stats.current_bpm(), 0);
-
     stats.record_press();
     stats.record_press();
-    ASSERT_EQ(stats.current_kps(), 2);
-    ASSERT_EQ(stats.peak_kps(), 2);
-    ASSERT_EQ(stats.current_bpm(), 30);
+    stats.snapshot(kps, peak, bpm);
+    ASSERT_EQ(kps, 8);
+    ASSERT_EQ(peak, 8);
+    ASSERT_EQ(bpm, 120);
 }
 
 void test_rain_engine() {
@@ -465,6 +484,9 @@ void test_i18n() {
     // Unknown key falls back to wide version of key name
     ASSERT_EQ(mercy::I18n::w("missing_key_xyz"), std::wstring(L"missing_key_xyz"));
 
+    // nullptr key returns empty safely
+    ASSERT_TRUE(mercy::I18n::w(nullptr).empty());
+
     // UTF-8 <-> UTF-16 roundtrip (ASCII, CJK, empty)
     const std::wstring original = L"\u6309\u952E\u7EDF\u8BA1 MercyKPS 2.4 \u9891\u8C31";
     const std::string utf8 = mercy::I18n::wide_to_utf8(original);
@@ -503,6 +525,217 @@ void test_logger() {
                 std::string::npos);
 }
 
+void test_spectrum_engine() {
+    mercy::SpectrumEngineNative engine;
+    constexpr int kN = mercy::SpectrumEngineNative::kFftSize;
+    constexpr int kSampleRate = 48000;
+    constexpr double kPi = 3.14159265358979323846;
+
+    // 1. 1024-pt 440 Hz sine wave produces finite normalized bars in [0, 1]
+    std::vector<float> sine_pcm(static_cast<size_t>(kN), 0.0f);
+    for (int i = 0; i < kN; ++i) {
+        sine_pcm[static_cast<size_t>(i)] =
+            static_cast<float>(0.6 * std::sin(2.0 * kPi * 440.0 * static_cast<double>(i) / kSampleRate));
+    }
+
+    std::vector<float> bars;
+    std::vector<float> peaks;
+    for (int frame = 0; frame < 6; ++frame) {
+        engine.process_audio(sine_pcm, kSampleRate, 16, 0.5f, true, bars, peaks);
+    }
+    ASSERT_EQ(bars.size(), static_cast<size_t>(16));
+    ASSERT_EQ(peaks.size(), static_cast<size_t>(16));
+
+    float max_sine_bar = 0.0f;
+    for (size_t i = 0; i < bars.size(); ++i) {
+        ASSERT_TRUE(std::isfinite(bars[i]));
+        ASSERT_TRUE(std::isfinite(peaks[i]));
+        ASSERT_TRUE(bars[i] >= 0.0f && bars[i] <= 1.0f);
+        ASSERT_TRUE(peaks[i] >= 0.0f && peaks[i] <= 1.0f);
+        if (bars[i] > max_sine_bar) max_sine_bar = bars[i];
+    }
+    ASSERT_TRUE(max_sine_bar > 0.05f);
+
+    // 2. NaN / Inf samples must NOT poison bars or peak caps
+    std::vector<float> poisoned_pcm = sine_pcm;
+    poisoned_pcm[0] = std::numeric_limits<float>::quiet_NaN();
+    poisoned_pcm[17] = std::numeric_limits<float>::infinity();
+    poisoned_pcm[512] = -std::numeric_limits<float>::infinity();
+    engine.process_audio(poisoned_pcm, kSampleRate, 16, 0.5f, true, bars, peaks);
+    ASSERT_EQ(bars.size(), static_cast<size_t>(16));
+    ASSERT_EQ(peaks.size(), static_cast<size_t>(16));
+    for (size_t i = 0; i < bars.size(); ++i) {
+        ASSERT_TRUE(std::isfinite(bars[i]));
+        ASSERT_TRUE(std::isfinite(peaks[i]));
+        ASSERT_TRUE(bars[i] >= 0.0f && bars[i] <= 1.0f);
+        ASSERT_TRUE(peaks[i] >= 0.0f && peaks[i] <= 1.0f);
+    }
+
+    // 3. Silence decays cleanly
+    std::vector<float> silence(static_cast<size_t>(kN), 0.0f);
+    for (int frame = 0; frame < 60; ++frame) {
+        engine.process_audio(silence, kSampleRate, 16, 0.5f, true, bars, peaks);
+    }
+    float max_silent_bar = 0.0f;
+    for (size_t i = 0; i < bars.size(); ++i) {
+        ASSERT_TRUE(std::isfinite(bars[i]));
+        ASSERT_TRUE(std::isfinite(peaks[i]));
+        if (bars[i] > max_silent_bar) max_silent_bar = bars[i];
+    }
+    ASSERT_TRUE(max_silent_bar < max_sine_bar);
+    ASSERT_TRUE(max_silent_bar < 0.05f);
+
+    // 4. process_kps responds to recent click ages and clamps n_bars <= 256
+    mercy::SpectrumEngineNative kps_engine;
+    const std::vector<double> ages = {0.02, 0.08, 0.16, 0.28};
+    kps_engine.process_kps(ages, 24, 0.4f, true, bars, peaks);
+    ASSERT_EQ(bars.size(), static_cast<size_t>(24));
+    ASSERT_EQ(peaks.size(), static_cast<size_t>(24));
+    float max_kps_bar = 0.0f;
+    for (size_t i = 0; i < bars.size(); ++i) {
+        ASSERT_TRUE(std::isfinite(bars[i]));
+        ASSERT_TRUE(std::isfinite(peaks[i]));
+        ASSERT_TRUE(bars[i] >= 0.0f && bars[i] <= 1.0f);
+        if (bars[i] > max_kps_bar) max_kps_bar = bars[i];
+    }
+    ASSERT_TRUE(max_kps_bar > 0.05f);
+
+    kps_engine.process_kps(ages, 512, 0.4f, false, bars, peaks);
+    ASSERT_EQ(bars.size(), static_cast<size_t>(256));
+    ASSERT_EQ(peaks.size(), static_cast<size_t>(256));
+}
+
+void test_app_config_edge_cases() {
+    // 1. UTF-16 surrogate pair decoding (\uD83D\uDE00 -> UTF-8 U+1F600)
+    {
+        ScopedTempDir tmp("config_surrogate");
+        std::filesystem::create_directories(tmp.path() / "settings");
+        {
+            std::ofstream ofs(tmp.path() / "setting.json", std::ios::binary);
+            ofs << "{\"last_profile\":\"settings/default.json\"}";
+        }
+        {
+            std::ofstream ofs(tmp.path() / "settings" / "default.json", std::ios::binary);
+            ofs << "{\"keys\":[{\"id\":\"k1\",\"key_type\":\"normal\",\"key_code\":\"z\","
+                   "\"display_name\":\"\\uD83D\\uDE00\"}]}";
+        }
+        mercy::AppConfig cfg = mercy::load_app_config(tmp.path());
+        ASSERT_EQ(cfg.keys.size(), static_cast<size_t>(1));
+        ASSERT_EQ(cfg.keys[0].display_name, std::string("\xF0\x9F\x98\x80"));
+    }
+
+    // 2. Control-char escaping round-trip
+    {
+        ScopedTempDir tmp("config_ctrl");
+        mercy::AppConfig cfg = mercy::load_app_config(tmp.path());
+        const std::string tricky = "A\tB\nC\rD\"E\\F\x01G";
+        cfg.keys[0].display_name = tricky;
+        cfg.keys[0].nickname = tricky;
+        ASSERT_TRUE(mercy::save_profile_counters(tmp.path(), cfg));
+
+        mercy::AppConfig reloaded = mercy::load_app_config(tmp.path());
+        ASSERT_EQ(reloaded.keys[0].display_name, tricky);
+        ASSERT_EQ(reloaded.keys[0].nickname, tricky);
+    }
+
+    // 3. Malformed JSON must NOT overwrite existing profile file
+    {
+        ScopedTempDir tmp("config_malformed");
+        std::filesystem::create_directories(tmp.path() / "settings");
+        {
+            std::ofstream ofs(tmp.path() / "setting.json", std::ios::binary);
+            ofs << "{\"last_profile\":\"settings/default.json\"}";
+        }
+        const std::string broken = "{ \"keys\": [ malformed_json";
+        const auto profile_path = tmp.path() / "settings" / "default.json";
+        {
+            std::ofstream ofs(profile_path, std::ios::binary);
+            ofs << broken;
+        }
+        (void)mercy::load_app_config(tmp.path());
+
+        std::ifstream ifs(profile_path, std::ios::binary);
+        std::ostringstream oss;
+        oss << ifs.rdbuf();
+        ASSERT_EQ(oss.str(), broken);
+    }
+
+    // 4. Explicit empty "keys": [] stays empty
+    {
+        ScopedTempDir tmp("config_empty_keys");
+        std::filesystem::create_directories(tmp.path() / "settings");
+        {
+            std::ofstream ofs(tmp.path() / "setting.json", std::ios::binary);
+            ofs << "{\"last_profile\":\"settings/default.json\"}";
+        }
+        {
+            std::ofstream ofs(tmp.path() / "settings" / "default.json", std::ios::binary);
+            ofs << "{\"keys\":[]}";
+        }
+        mercy::AppConfig cfg = mercy::load_app_config(tmp.path());
+        ASSERT_TRUE(cfg.keys.empty());
+    }
+}
+
+void test_rain_engine_edge_cases() {
+    mercy::AppConfig cfg;
+    cfg.display.grid_size = 0;
+    cfg.display.key_spacing = 0;
+    cfg.rain.enabled = true;
+    cfg.rain.direction = "up";
+    cfg.rain.grow_speed = 8.0f;
+    cfg.rain.speed_up = 10.0f;
+    cfg.rain.fade_speed = 0.5f;
+    cfg.rain.fade_enabled = true;
+    cfg.rain.color_link = false;
+
+    auto make_key = [](const std::string& id, const std::string& code, int x) {
+        mercy::KeyItem k;
+        k.id = id;
+        k.key_type = "normal";
+        k.key_code = code;
+        k.x = x;
+        k.y = 200;
+        k.width = 60;
+        k.height = 60;
+        k.rain_color = {10, 20, 30, 200};
+        return k;
+    };
+    cfg.keys.push_back(make_key("k1", "z", 20));
+    cfg.keys.push_back(make_key("k2", "x", 90));
+    cfg.keys.push_back(make_key("k3", "c", 160));
+
+    mercy::RainEngine rain;
+    rain.on_key_press(cfg, "z");
+    rain.on_key_press(cfg, "x");
+    rain.on_key_press(cfg, "c");
+    ASSERT_EQ(rain.bars().size(), static_cast<size_t>(3));
+
+    // color_link = false uses fallback {255, 255, 255, 160}
+    ASSERT_TRUE(color_eq(rain.bars()[0].color, {255, 255, 255, 160}));
+
+    // In-place compaction on expire: expire middle bar "x" while "z" and "c" keep growing
+    rain.on_key_release("x");
+    rain.tick(cfg.rain, 400);
+    rain.tick(cfg.rain, 400);
+    ASSERT_EQ(rain.bars().size(), static_cast<size_t>(2));
+    ASSERT_EQ(rain.bars()[0].key_id, std::string("k1"));
+    ASSERT_EQ(rain.bars()[1].key_id, std::string("k3"));
+
+    // Non-negative speed clamping: negative config values must not shrink height or invert motion
+    mercy::RainConfig neg_cfg = cfg.rain;
+    neg_cfg.grow_speed = -12.0f;
+    neg_cfg.speed_up = -15.0f;
+    neg_cfg.fade_speed = -0.5f;
+    const float height_before = rain.bars()[0].height;
+    rain.on_key_release("c");
+    const float anchor_before = rain.bars()[1].anchor_y;
+    rain.tick(neg_cfg, 400);
+    ASSERT_TRUE(rain.bars()[0].height >= height_before);
+    ASSERT_TRUE(rain.bars()[1].anchor_y <= anchor_before);
+    ASSERT_TRUE(rain.bars()[1].opacity >= 0.0f && rain.bars()[1].opacity <= 1.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -513,11 +746,14 @@ int main() {
 
     const std::vector<TestCase> tests = {
         {"app_config_defaults_and_roundtrip", test_app_config_defaults_and_roundtrip},
+        {"app_config_edge_cases", test_app_config_edge_cases},
         {"layout_and_overlay_size", test_layout_and_overlay_size},
         {"resolve_pressed_bg", test_resolve_pressed_bg},
         {"key_code_matches", test_key_code_matches},
         {"stats_engine", test_stats_engine},
         {"rain_engine", test_rain_engine},
+        {"rain_engine_edge_cases", test_rain_engine_edge_cases},
+        {"spectrum_engine", test_spectrum_engine},
         {"i18n", test_i18n},
         {"logger", test_logger},
     };

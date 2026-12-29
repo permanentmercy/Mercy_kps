@@ -14,9 +14,11 @@ void RainEngine::on_key_press(const AppConfig& cfg, const std::string& key_code)
         if (key.key_type != "normal") continue;
         if (!key_code_matches(key.key_code, key_code)) continue;
 
+        const std::string& match_id = key.id.empty() ? key.key_code : key.id;
         bool already_growing = false;
         for (const auto& b : bars_) {
-            if (b.key_id == key.id && b.growing) {
+            const std::string& b_id = b.key_id.empty() ? b.key_code : b.key_id;
+            if (b.growing && b_id == match_id) {
                 already_growing = true;
                 break;
             }
@@ -27,7 +29,7 @@ void RainEngine::on_key_press(const AppConfig& cfg, const std::string& key_code)
         RainBar bar;
         bar.key_id = key.id;
         bar.key_code = key.key_code;
-        bar.cx = static_cast<float>(r.x + r.w / 2);
+        bar.cx = static_cast<float>(r.x) + static_cast<float>(r.w) * 0.5f;
         bar.width = static_cast<float>(std::max(1, r.w + key.rain_thickness));
         bar.anchor_y = static_cast<float>(is_down ? (r.y + key.rain_offset_y) : (r.y + r.h + key.rain_offset_y));
         bar.height = 0.0f;
@@ -54,34 +56,43 @@ bool RainEngine::tick(const RainConfig& rain_cfg, int canvas_height) {
     if (bars_.empty()) return false;
 
     const float max_h = static_cast<float>(std::max(400, canvas_height + 200));
-    std::vector<RainBar> alive;
-    alive.reserve(bars_.size());
+    const float speed_up = std::max(0.1f, rain_cfg.speed_up);
+    const float grow_speed = std::max(0.0f, rain_cfg.grow_speed);
+    const float fade_speed = std::max(0.0f, rain_cfg.fade_speed);
 
-    for (auto& bar : bars_) {
+    size_t write_idx = 0;
+    for (size_t i = 0; i < bars_.size(); ++i) {
+        auto& bar = bars_[i];
+        bool keep = true;
         if (bar.growing) {
-            bar.height = std::min(max_h, bar.height + rain_cfg.grow_speed);
-            alive.push_back(bar);
+            bar.height = std::min(max_h, bar.height + grow_speed);
         } else {
             bool offscreen = false;
             if (bar.down) {
-                bar.anchor_y += rain_cfg.speed_up;
+                bar.anchor_y += speed_up;
                 offscreen = bar.anchor_y > static_cast<float>(canvas_height);
             } else {
-                bar.anchor_y -= rain_cfg.speed_up;
+                bar.anchor_y -= speed_up;
                 offscreen = bar.anchor_y < 0.0f;
             }
             if (rain_cfg.fade_enabled) {
-                bar.opacity = std::max(0.0f, bar.opacity - rain_cfg.fade_speed);
+                bar.opacity = std::max(0.0f, bar.opacity - fade_speed);
             } else {
                 bar.opacity = 1.0f;
             }
-            if (!((rain_cfg.fade_enabled && bar.opacity <= 0.0f) || offscreen)) {
-                alive.push_back(bar);
+            if ((rain_cfg.fade_enabled && bar.opacity <= 0.0f) || offscreen) {
+                keep = false;
             }
+        }
+        if (keep) {
+            if (write_idx != i) {
+                bars_[write_idx] = std::move(bar);
+            }
+            ++write_idx;
         }
     }
 
-    bars_ = std::move(alive);
+    bars_.resize(write_idx);
     return true;
 }
 

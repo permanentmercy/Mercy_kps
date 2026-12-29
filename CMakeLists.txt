@@ -3,6 +3,7 @@ project(MercyKPS VERSION 3.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(MERCYKPS_CORE_SOURCES
     src/app_config.cpp
@@ -31,6 +32,9 @@ target_compile_definitions(MercyKPS PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     MERCYKPS_VERSION_STR="${PROJECT_VERSION}"
+    MERCYKPS_VER_MAJOR=${PROJECT_VERSION_MAJOR}
+    MERCYKPS_VER_MINOR=${PROJECT_VERSION_MINOR}
+    MERCYKPS_VER_PATCH=${PROJECT_VERSION_PATCH}
 )
 
 if(MSVC)
@@ -38,8 +42,8 @@ if(MSVC)
         /W4
         /utf-8
         /EHsc
-        $<$<CONFIG:Release>:/O2 /Os /GL /Gy /Gw /MT>
-        $<$<CONFIG:Debug>:/Od /Zi /MTd>
+        $<$<CONFIG:Release>:/O2 /Os /GL /Gy /Gw>
+        $<$<CONFIG:Debug>:/Od /Zi>
     )
     target_link_options(MercyKPS PRIVATE
         $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO>
@@ -71,7 +75,13 @@ target_compile_definitions(MercyKPS_Tests PRIVATE
     NOMINMAX
 )
 if(MSVC)
-    target_compile_options(MercyKPS_Tests PRIVATE /W4 /utf-8 /EHsc $<$<CONFIG:Release>:/O2 /MT>)
+    target_compile_options(MercyKPS_Tests PRIVATE
+        /W4
+        /utf-8
+        /EHsc
+        $<$<CONFIG:Release>:/O2>
+        $<$<CONFIG:Debug>:/Od /Zi>
+    )
 endif()
 target_link_libraries(MercyKPS_Tests PRIVATE user32 ole32)
 add_test(NAME NativeCoreTests COMMAND MercyKPS_Tests)

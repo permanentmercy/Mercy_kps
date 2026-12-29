@@ -1,3 +1,49 @@
 #include <windows.h>
 
+#ifndef MERCYKPS_VER_MAJOR
+#define MERCYKPS_VER_MAJOR 3
+#endif
+#ifndef MERCYKPS_VER_MINOR
+#define MERCYKPS_VER_MINOR 0
+#endif
+#ifndef MERCYKPS_VER_PATCH
+#define MERCYKPS_VER_PATCH 0
+#endif
+#ifndef MERCYKPS_VERSION_STR
+#define MERCYKPS_VERSION_STR "3.0.0"
+#endif
+
 IDI_APP_ICON ICON "../assets/icons/mercy_kps.ico"
+
+VS_VERSION_INFO VERSIONINFO
+    FILEVERSION     MERCYKPS_VER_MAJOR,MERCYKPS_VER_MINOR,MERCYKPS_VER_PATCH,0
+    PRODUCTVERSION  MERCYKPS_VER_MAJOR,MERCYKPS_VER_MINOR,MERCYKPS_VER_PATCH,0
+    FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+    FILEFLAGS       VS_FF_DEBUG
+#else
+    FILEFLAGS       0x0L
+#endif
+    FILEOS          VOS_NT_WINDOWS32
+    FILETYPE        VFT_APP
+    FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "MercyKPS"
+            VALUE "FileDescription",  "MercyKPS Native C++20 Key Press Visualizer"
+            VALUE "FileVersion",      MERCYKPS_VERSION_STR ".0"
+            VALUE "InternalName",     "MercyKPS"
+            VALUE "LegalCopyright",   "Copyright (c) MercyKPS Contributors"
+            VALUE "OriginalFilename", "MercyKPS.exe"
+            VALUE "ProductName",      "MercyKPS"
+            VALUE "ProductVersion",   MERCYKPS_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

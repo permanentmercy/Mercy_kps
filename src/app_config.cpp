@@ -1,10 +1,14 @@
 #include "app_config.hpp"
+#include "logger.hpp"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <variant>
@@ -43,7 +47,14 @@ struct JsonVal {
     }
 
     int integer(int fallback = 0) const {
-        if (auto* d = std::get_if<double>(&data)) return static_cast<int>(std::lround(*d));
+        if (auto* d = std::get_if<double>(&data)) {
+            if (!std::isfinite(*d)) return fallback;
+            const double clamped = std::clamp(
+                *d,
+                static_cast<double>((std::numeric_limits<int>::min)()),
+                static_cast<double>((std::numeric_limits<int>::max)()));
+            return static_cast<int>(std::llround(clamped));
+        }
         return fallback;
     }
 
@@ -200,6 +211,21 @@ private:
         }
     }
 
+    bool parse_hex4(uint32_t& out) {
+        if (pos_ + 4 > src_.size()) return false;
+        uint32_t cp = 0;
+        for (int i = 0; i < 4; ++i) {
+            char h = src_[pos_++];
+            cp <<= 4;
+            if (h >= '0' && h <= '9') cp |= static_cast<uint32_t>(h - '0');
+            else if (h >= 'a' && h <= 'f') cp |= static_cast<uint32_t>(10 + h - 'a');
+            else if (h >= 'A' && h <= 'F') cp |= static_cast<uint32_t>(10 + h - 'A');
+            else return false;
+        }
+        out = cp;
+        return true;
+    }
+
     bool parse_string(std::string& out) {
         if (pos_ >= src_.size() || src_[pos_] != '"') return false;
         ++pos_;
@@ -220,15 +246,24 @@ private:
                     case 'r': out.push_back('\r'); break;
                     case 't': out.push_back('\t'); break;
                     case 'u': {
-                        if (pos_ + 4 > src_.size()) return false;
                         uint32_t cp = 0;
-                        for (int i = 0; i < 4; ++i) {
-                            char h = src_[pos_++];
-                            cp <<= 4;
-                            if (h >= '0' && h <= '9') cp |= (h - '0');
-                            else if (h >= 'a' && h <= 'f') cp |= (10 + h - 'a');
-                            else if (h >= 'A' && h <= 'F') cp |= (10 + h - 'A');
-                            else return false;
+                        if (!parse_hex4(cp)) return false;
+                        if (cp >= 0xD800u && cp <= 0xDBFFu) {
+                            if (pos_ + 2 <= src_.size() && src_[pos_] == '\\' && src_[pos_ + 1] == 'u') {
+                                const size_t saved_pos = pos_;
+                                pos_ += 2;
+                                uint32_t low = 0;
+                                if (parse_hex4(low) && low >= 0xDC00u && low <= 0xDFFFu) {
+                                    cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+                                } else {
+                                    pos_ = saved_pos;
+                                    cp = 0xFFFDu;
+                                }
+                            } else {
+                                cp = 0xFFFDu;
+                            }
+                        } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+                            cp = 0xFFFDu;
                         }
                         append_utf8(out, cp);
                         break;
@@ -261,14 +296,22 @@ private:
         if (pos_ < src_.size() && (src_[pos_] == 'e' || src_[pos_] == 'E')) {
             ++pos_;
             if (pos_ < src_.size() && (src_[pos_] == '+' || src_[pos_] == '-')) ++pos_;
-            while (pos_ < src_.size() && src_[pos_] >= '0' && src_[pos_] <= '9') ++pos_;
+            bool exp_digits = false;
+            while (pos_ < src_.size() && src_[pos_] >= '0' && src_[pos_] <= '9') {
+                ++pos_;
+                exp_digits = true;
+            }
+            if (!exp_digits) return false;
         }
-        try {
-            out.data = std::stod(src_.substr(start, pos_ - start));
-            return true;
-        } catch (...) {
+        double val = 0.0;
+        const char* begin = src_.data() + start;
+        const char* end = src_.data() + pos_;
+        auto [ptr, ec] = std::from_chars(begin, end, val);
+        if (ec != std::errc{} || ptr != end || !std::isfinite(val)) {
             return false;
         }
+        out.data = val;
+        return true;
     }
 };
 
@@ -291,16 +334,31 @@ std::string json_escape(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 4);
     for (char c : s) {
+        const unsigned char uc = static_cast<unsigned char>(c);
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
             case '\n': out += "\\n"; break;
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
-            default: out.push_back(c); break;
+            default:
+                if (uc < 0x20) {
+                    char buf[7];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(uc));
+                    out += buf;
+                } else {
+                    out.push_back(c);
+                }
+                break;
         }
     }
     return out;
+}
+
+float safe_float(float v, float fallback) {
+    return std::isfinite(v) ? v : fallback;
 }
 
 std::string read_text_file(const std::filesystem::path& path) {
@@ -345,10 +403,17 @@ std::filesystem::path resolve_profile_path(const std::filesystem::path& base_dir
 }  // namespace
 
 std::filesystem::path get_exe_dir() {
-    wchar_t buf[MAX_PATH] = {};
-    DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    if (len == 0 || len >= MAX_PATH) return std::filesystem::current_path();
-    return std::filesystem::path(buf).parent_path();
+    std::wstring buf(MAX_PATH, L'\0');
+    while (true) {
+        DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) return std::filesystem::current_path();
+        if (len < buf.size()) {
+            buf.resize(len);
+            return std::filesystem::path(buf).parent_path();
+        }
+        if (buf.size() >= 32768) return std::filesystem::current_path();
+        buf.resize(buf.size() * 2);
+    }
 }
 
 AppConfig load_app_config(const std::filesystem::path& base_dir) {
@@ -384,11 +449,26 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                 if (auto* v = rain->get("fade_enabled")) cfg.rain.fade_enabled = v->boolean(true);
                 if (auto* v = rain->get("color_link")) cfg.rain.color_link = v->boolean(true);
             }
+        } else {
+            log_warn("config", "Failed to parse setting.json; using defaults");
         }
     }
 
+    if (cfg.last_profile.empty()) {
+        cfg.last_profile = "settings/default.json";
+    }
+    cfg.display.grid_size = std::max(0, cfg.display.grid_size);
+    cfg.rain.speed_up = std::max(0.1f, safe_float(cfg.rain.speed_up, 6.0f));
+    cfg.rain.grow_speed = std::max(0.0f, safe_float(cfg.rain.grow_speed, 6.0f));
+    cfg.rain.fade_speed = std::max(0.0f, safe_float(cfg.rain.fade_speed, 0.018f));
+
     const auto profile_path = resolve_profile_path(base_dir, cfg.last_profile);
-    if (std::filesystem::exists(profile_path)) {
+    std::error_code exists_ec;
+    if (!std::filesystem::exists(profile_path, exists_ec)) {
+        cfg.keys = build_default_keys();
+        save_app_config_state(base_dir, cfg);
+        save_profile_counters(base_dir, cfg);
+    } else {
         JsonVal prof;
         if (JsonParser(read_text_file(profile_path)).parse(prof) && prof.is_obj()) {
             if (auto* arr = prof.get("keys"); arr && arr->is_arr()) {
@@ -424,7 +504,7 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                     if (auto* v = kv.get("corner_radius")) item.corner_radius = v->integer(10);
                     if (auto* v = kv.get("font_size")) item.font_size = v->integer(16);
                     if (auto* v = kv.get("font_bold")) item.font_bold = v->boolean(true);
-                    if (auto* v = kv.get("press_scale")) item.press_scale = v->flt(0.92f);
+                    if (auto* v = kv.get("press_scale")) item.press_scale = safe_float(v->flt(0.92f), 0.92f);
                     if (auto* v = kv.get("show_counter")) item.show_counter = v->boolean(false);
                     if (auto* v = kv.get("counter")) item.counter = v->integer(0);
                     if (auto* v = kv.get("counter_size")) item.counter_size = v->integer(14);
@@ -451,13 +531,19 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                     cfg.keys.push_back(std::move(item));
                 }
             }
+        } else {
+            log_error("config", "Failed to parse existing profile file; backing up as .corrupt without overwriting");
+            auto backup_path = profile_path;
+            backup_path += ".corrupt";
+            std::error_code backup_ec;
+            std::filesystem::copy_file(
+                profile_path, backup_path,
+                std::filesystem::copy_options::overwrite_existing, backup_ec);
+            if (backup_ec) {
+                log_warn("config", "Failed to create .corrupt backup: " + backup_ec.message());
+            }
+            cfg.keys = build_default_keys();
         }
-    }
-
-    if (cfg.keys.empty()) {
-        cfg.keys = build_default_keys();
-        save_app_config_state(base_dir, cfg);
-        save_profile_counters(base_dir, cfg);
     }
 
     return cfg;
@@ -491,9 +577,9 @@ bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfi
         << "  \"rain\": {\n"
         << "    \"enabled\": " << (cfg.rain.enabled ? "true" : "false") << ",\n"
         << "    \"direction\": \"" << json_escape(cfg.rain.direction) << "\",\n"
-        << "    \"speed_up\": " << cfg.rain.speed_up << ",\n"
-        << "    \"grow_speed\": " << cfg.rain.grow_speed << ",\n"
-        << "    \"fade_speed\": " << cfg.rain.fade_speed << ",\n"
+        << "    \"speed_up\": " << safe_float(cfg.rain.speed_up, 6.0f) << ",\n"
+        << "    \"grow_speed\": " << safe_float(cfg.rain.grow_speed, 6.0f) << ",\n"
+        << "    \"fade_speed\": " << safe_float(cfg.rain.fade_speed, 0.018f) << ",\n"
         << "    \"fade_enabled\": " << (cfg.rain.fade_enabled ? "true" : "false") << ",\n"
         << "    \"color_link\": " << (cfg.rain.color_link ? "true" : "false") << "\n"
         << "  },\n"
@@ -543,7 +629,7 @@ bool save_profile_counters(const std::filesystem::path& base_dir, const AppConfi
             << ", \"corner_radius\": " << k.corner_radius
             << ", \"font_size\": " << k.font_size
             << ", \"font_bold\": " << (k.font_bold ? "true" : "false")
-            << ", \"press_scale\": " << k.press_scale
+            << ", \"press_scale\": " << safe_float(k.press_scale, 0.92f)
             << ",\n      \"show_counter\": " << (k.show_counter ? "true" : "false")
             << ", \"counter\": " << k.counter
             << ", \"counter_size\": " << k.counter_size

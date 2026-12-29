@@ -28,6 +28,7 @@ public:
 
     bool is_running() const { return running_.load(std::memory_order_acquire); }
     bool is_available() const { return available_.load(std::memory_order_acquire); }
+    bool is_active_audio() const;
     int sample_rate() const { return sample_rate_.load(std::memory_order_acquire); }
 
     // Copies the linearized 1024-sample mono float32 ring buffer into out_pcm.
@@ -43,6 +44,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> available_{false};
     std::atomic<int> sample_rate_{48000};
+    std::mutex lifecycle_mutex_;
     std::thread thread_;
 
     mutable std::mutex buf_mutex_;
@@ -106,6 +108,8 @@ private:
     std::array<float, kFftSize> fft_re_{};
     std::array<float, kFftSize> fft_im_{};
     std::array<float, kFftSize / 2 + 1> mag_{};
+    std::vector<float> raw_bands_;
+    std::vector<float> mc_scratch_;
 
     // Cached logarithmic band plan
     int plan_n_bars_ = 0;

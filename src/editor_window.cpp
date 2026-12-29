@@ -12,12 +12,36 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 
 #pragma comment(lib, "comdlg32.lib")
 
 namespace mercy {
+
+struct EditorFontCache {
+    std::unique_ptr<Gdiplus::FontFamily> family;
+    std::unordered_map<int, std::unique_ptr<Gdiplus::Font>> fonts;
+
+    explicit EditorFontCache(const wchar_t* family_name)
+        : family(std::make_unique<Gdiplus::FontFamily>(family_name)) {}
+
+    Gdiplus::Font* get(float size_px, bool bold) {
+        const int key = static_cast<int>(std::lround(size_px * 10.0f)) * 2 + (bold ? 1 : 0);
+        auto it = fonts.find(key);
+        if (it != fonts.end()) return it->second.get();
+        auto font = std::make_unique<Gdiplus::Font>(
+            family.get(), size_px,
+            bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
+            Gdiplus::UnitPixel);
+        Gdiplus::Font* ptr = font.get();
+        fonts.emplace(key, std::move(font));
+        return ptr;
+    }
+};
+
 namespace {
 
 using namespace mercy::theme;
@@ -82,6 +106,7 @@ enum CtrlId : int {
 
 constexpr int kEditLabelId = 4001;
 constexpr int kEditKeyCodeId = 4002;
+constexpr UINT_PTR kSaveDebounceTimerId = 1001;
 constexpr UINT kCtxEdit = 5001;
 constexpr UINT kCtxFormatPainter = 5002;
 constexpr UINT kCtxDelete = 5003;
@@ -137,6 +162,7 @@ void stroke_round_rect(Gdiplus::Graphics& g, const RECT& rc, float radius, Gdipl
 }
 
 void draw_text(Gdiplus::Graphics& g,
+               EditorFontCache* font_cache,
                const std::wstring& text,
                const RECT& rc,
                float size_px,
@@ -144,8 +170,6 @@ void draw_text(Gdiplus::Graphics& g,
                Gdiplus::Color color,
                Gdiplus::StringAlignment h_align = Gdiplus::StringAlignmentNear,
                Gdiplus::StringAlignment v_align = Gdiplus::StringAlignmentCenter) {
-    Gdiplus::FontFamily family(kUiFontName);
-    Gdiplus::Font font(&family, size_px, bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush brush(color);
     Gdiplus::StringFormat fmt;
     fmt.SetAlignment(h_align);
@@ -153,11 +177,18 @@ void draw_text(Gdiplus::Graphics& g,
     fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
     fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
     Gdiplus::RectF rf = to_rectf(rc);
-    g.DrawString(text.c_str(), -1, &font, rf, &fmt, &brush);
+    if (font_cache) {
+        Gdiplus::Font* font = font_cache->get(size_px, bold);
+        g.DrawString(text.c_str(), -1, font, rf, &fmt, &brush);
+    } else {
+        Gdiplus::FontFamily family(kUiFontName);
+        Gdiplus::Font font(&family, size_px, bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        g.DrawString(text.c_str(), -1, &font, rf, &fmt, &brush);
+    }
 }
 
-void draw_checkbox_row(Gdiplus::Graphics& g, const RECT& row, const std::wstring& label,
-                       bool checked, bool hovered) {
+void draw_checkbox_row(Gdiplus::Graphics& g, EditorFontCache* font_cache, const RECT& row,
+                       const std::wstring& label, bool checked, bool hovered) {
     if (hovered) {
         fill_round_rect(g, row, 5.0f, gdip(kBgHover));
     }
@@ -180,15 +211,15 @@ void draw_checkbox_row(Gdiplus::Graphics& g, const RECT& row, const std::wstring
         stroke_round_rect(g, box, 4.0f, gdip(hovered ? kBorderHover : kBorderStrong));
     }
     RECT txt{box.right + 9, row.top, row.right - 4, row.bottom};
-    draw_text(g, label, txt, 12.5f, false, gdip(kTextPrimary));
+    draw_text(g, font_cache, label, txt, 12.5f, false, gdip(kTextPrimary));
 }
 
-void draw_slider_row(Gdiplus::Graphics& g, const RECT& area, const std::wstring& label,
-                     int value, int min_v, int max_v, bool hovered, bool active) {
+void draw_slider_row(Gdiplus::Graphics& g, EditorFontCache* font_cache, const RECT& area,
+                     const std::wstring& label, int value, int min_v, int max_v, bool hovered, bool active) {
     RECT lbl_rc{area.left + 2, area.top, area.right - 44, area.top + 18};
     RECT val_rc{area.right - 44, area.top, area.right - 2, area.top + 18};
-    draw_text(g, label, lbl_rc, 11.5f, false, gdip(kTextMuted));
-    draw_text(g, std::to_wstring(value), val_rc, 11.5f, true, gdip(kTextSecondary), Gdiplus::StringAlignmentFar);
+    draw_text(g, font_cache, label, lbl_rc, 11.5f, false, gdip(kTextMuted));
+    draw_text(g, font_cache, std::to_wstring(value), val_rc, 11.5f, true, gdip(kTextSecondary), Gdiplus::StringAlignmentFar);
 
     const int track_y = area.top + 27;
     RECT track{area.left + 6, track_y - 2, area.right - 6, track_y + 2};
@@ -314,6 +345,7 @@ bool EditorWindow::create(HINSTANCE hInstance) {
 
     Gdiplus::GdiplusStartupInput gdip_in;
     Gdiplus::GdiplusStartup(&gdip_token_, &gdip_in, nullptr);
+    font_cache_ = std::make_unique<EditorFontCache>(kUiFontName);
 
     WNDCLASSEXW wc{};
     if (!GetClassInfoExW(hInstance, kEditorClass, &wc)) {
@@ -321,6 +353,8 @@ bool EditorWindow::create(HINSTANCE hInstance) {
         wc.style = CS_DBLCLKS;
         wc.lpfnWndProc = wnd_proc;
         wc.hInstance = hInstance;
+        wc.hIcon = LoadIconW(hInstance, L"IDI_APP_ICON");
+        wc.hIconSm = wc.hIcon;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kEditorClass;
         RegisterClassExW(&wc);
@@ -380,13 +414,46 @@ void EditorWindow::show_and_focus() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void EditorWindow::ensure_backbuffer(HDC hdc, int w, int h) {
+    if (back_dc_ && back_bmp_ && back_w_ == w && back_h_ == h) return;
+    release_backbuffer();
+    back_dc_ = CreateCompatibleDC(hdc);
+    back_bmp_ = CreateCompatibleBitmap(hdc, w, h);
+    if (back_dc_ && back_bmp_) {
+        back_old_bmp_ = SelectObject(back_dc_, back_bmp_);
+        back_w_ = w;
+        back_h_ = h;
+    } else {
+        release_backbuffer();
+    }
+}
+
+void EditorWindow::release_backbuffer() {
+    if (back_dc_) {
+        if (back_old_bmp_) {
+            SelectObject(back_dc_, back_old_bmp_);
+            back_old_bmp_ = nullptr;
+        }
+        if (back_bmp_) {
+            DeleteObject(back_bmp_);
+            back_bmp_ = nullptr;
+        }
+        DeleteDC(back_dc_);
+        back_dc_ = nullptr;
+    }
+    back_w_ = 0;
+    back_h_ = 0;
+}
+
 void EditorWindow::destroy() {
+    flush_debounced_save();
     if (hwnd_) {
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
     edit_label_ = nullptr;
     edit_keycode_ = nullptr;
+    release_backbuffer();
     if (edit_font_) {
         DeleteObject(edit_font_);
         edit_font_ = nullptr;
@@ -395,6 +462,7 @@ void EditorWindow::destroy() {
         DeleteObject(edit_bg_brush_);
         edit_bg_brush_ = nullptr;
     }
+    font_cache_.reset();
     if (gdip_token_) {
         Gdiplus::GdiplusShutdown(gdip_token_);
         gdip_token_ = 0;
@@ -468,7 +536,13 @@ void EditorWindow::recompute_layout() {
     rc_canvas_ = {kSidebarW, kTitleBarH, rc_inspector_.left, client_h_};
 
     controls_.clear();
-    auto add_ctrl = [&](int id, RECT r) { controls_.push_back({id, r}); };
+    auto add_ctrl = [&](int id, RECT r) { controls_.push_back({id, r, r}); };
+    auto add_clipped_ctrl = [&](int id, RECT r, const RECT& clip) {
+        RECT hit{};
+        if (IntersectRect(&hit, &r, &clip)) {
+            controls_.push_back({id, hit, r});
+        }
+    };
 
     // Titlebar controls
     add_ctrl(kCtrlSettings, {10, 7, 40, 37});
@@ -484,40 +558,40 @@ void EditorWindow::recompute_layout() {
     add_ctrl(kCtrlMax, {max_l, 0, close_l, kTitleBarH});
     add_ctrl(kCtrlClose, {close_l, 0, client_w_, kTitleBarH});
 
-    // Sidebar controls (scrollable)
+    // Clamp sidebar scroll BEFORE populating sidebar controls
+    sidebar_content_h_ = 12 + (44 + 10) + (178 + 10) + (168 + 12) + 44 + 46;
+    const int sb_view = std::max(1, client_h_ - kTitleBarH);
+    sidebar_scroll_ = std::clamp(sidebar_scroll_, 0, std::max(0, sidebar_content_h_ - sb_view));
+
+    // Sidebar controls (scrollable, clipped to rc_sidebar_)
     int sy = kTitleBarH + 12 - sidebar_scroll_;
     const int sx = 12;
     const int sw = kSidebarW - 24;
 
     // General card (h=44)
-    add_ctrl(kCtrlListener, {sx + 8, sy + 8, sx + sw - 8, sy + 36});
+    add_clipped_ctrl(kCtrlListener, {sx + 8, sy + 8, sx + sw - 8, sy + 36}, rc_sidebar_);
     sy += 44 + 10;
 
     // Rain card (h=178)
-    add_ctrl(kCtrlRainEnable, {sx + 8, sy + 8, sx + sw - 8, sy + 36});
-    add_ctrl(kCtrlRainSpeed, {sx + 8, sy + 42, sx + sw - 8, sy + 82});
-    add_ctrl(kCtrlRainFade, {sx + 8, sy + 86, sx + sw - 8, sy + 114});
+    add_clipped_ctrl(kCtrlRainEnable, {sx + 8, sy + 8, sx + sw - 8, sy + 36}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlRainSpeed, {sx + 8, sy + 42, sx + sw - 8, sy + 82}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlRainFade, {sx + 8, sy + 86, sx + sw - 8, sy + 114}, rc_sidebar_);
     const int seg_w = (sw - 22) / 2;
-    add_ctrl(kCtrlRainUp, {sx + 8, sy + 140, sx + 8 + seg_w, sy + 168});
-    add_ctrl(kCtrlRainDown, {sx + 8 + seg_w + 6, sy + 140, sx + sw - 8, sy + 168});
+    add_clipped_ctrl(kCtrlRainUp, {sx + 8, sy + 140, sx + 8 + seg_w, sy + 168}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlRainDown, {sx + 8 + seg_w + 6, sy + 140, sx + sw - 8, sy + 168}, rc_sidebar_);
     sy += 178 + 10;
 
     // Display card (h=168)
-    add_ctrl(kCtrlShowGrid, {sx + 8, sy + 8, sx + sw - 8, sy + 36});
-    add_ctrl(kCtrlClickThrough, {sx + 8, sy + 38, sx + sw - 8, sy + 66});
-    add_ctrl(kCtrlGridSize, {sx + 8, sy + 72, sx + sw - 8, sy + 112});
-    add_ctrl(kCtrlKeySpacing, {sx + 8, sy + 118, sx + sw - 8, sy + 158});
+    add_clipped_ctrl(kCtrlShowGrid, {sx + 8, sy + 8, sx + sw - 8, sy + 36}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlClickThrough, {sx + 8, sy + 38, sx + sw - 8, sy + 66}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlGridSize, {sx + 8, sy + 72, sx + sw - 8, sy + 112}, rc_sidebar_);
+    add_clipped_ctrl(kCtrlKeySpacing, {sx + 8, sy + 118, sx + sw - 8, sy + 158}, rc_sidebar_);
     sy += 168 + 12;
 
     // Action buttons
-    add_ctrl(kCtrlAddKey, {sx, sy, sx + sw, sy + 36});
+    add_clipped_ctrl(kCtrlAddKey, {sx, sy, sx + sw, sy + 36}, rc_sidebar_);
     sy += 44;
-    add_ctrl(kCtrlProfiles, {sx, sy, sx + sw, sy + 34});
-    sy += 46;
-
-    sidebar_content_h_ = (sy + sidebar_scroll_) - kTitleBarH;
-    int sb_view = std::max(1, client_h_ - kTitleBarH);
-    sidebar_scroll_ = std::clamp(sidebar_scroll_, 0, std::max(0, sidebar_content_h_ - sb_view));
+    add_clipped_ctrl(kCtrlProfiles, {sx, sy, sx + sw, sy + 34}, rc_sidebar_);
 
     // Inspector controls (scrollable)
     if (show_insp) {
@@ -526,15 +600,23 @@ void EditorWindow::recompute_layout() {
         const int iw = kInspectorW - 28;
         add_ctrl(kCtrlInspClose, {rc_inspector_.right - 36, kTitleBarH + 8, rc_inspector_.right - 10, kTitleBarH + 34});
 
+        const bool show_code = pk && pk->key_type == "normal" && selected_indices_.size() == 1;
+        const bool show_viz = pk && pk->key_type == "kps_visualizer";
+
+        // Clamp inspector scroll BEFORE populating inspector controls and positioning edit boxes
+        inspector_content_h_ = 4 + 54 + (show_code ? 54 : 0) + 94 + 224 + 76 + (show_viz ? 148 : 0) + 48;
+        const int insp_view = std::max(1, client_h_ - (kTitleBarH + 42));
+        inspector_scroll_ = std::clamp(inspector_scroll_, 0, std::max(0, inspector_content_h_ - insp_view));
+
+        const RECT insp_clip{rc_inspector_.left, kTitleBarH + 42, rc_inspector_.right, client_h_};
         int iy = kTitleBarH + 46 - inspector_scroll_;
 
         // Label edit box space (48px)
         RECT rc_lbl_edit{ix, iy + 20, ix + iw, iy + 46};
         iy += 54;
 
-        // KeyCode edit box space (only for normal keys)
+        // KeyCode edit box space (only for single-selected normal keys)
         RECT rc_code_edit{};
-        const bool show_code = pk && pk->key_type == "normal";
         if (show_code) {
             rc_code_edit = {ix, iy + 20, ix + iw, iy + 46};
             iy += 54;
@@ -544,59 +626,54 @@ void EditorWindow::recompute_layout() {
         const int sw_gap = 6;
         const int sw_w = (iw - sw_gap * 2) / 3;
         const int sw_h = 38;
-        add_ctrl(kCtrlColorBg, {ix, iy, ix + sw_w, iy + sw_h});
-        add_ctrl(kCtrlColorPressed, {ix + sw_w + sw_gap, iy, ix + sw_w * 2 + sw_gap, iy + sw_h});
-        add_ctrl(kCtrlColorRain, {ix + (sw_w + sw_gap) * 2, iy, ix + iw, iy + sw_h});
+        add_clipped_ctrl(kCtrlColorBg, {ix, iy, ix + sw_w, iy + sw_h}, insp_clip);
+        add_clipped_ctrl(kCtrlColorPressed, {ix + sw_w + sw_gap, iy, ix + sw_w * 2 + sw_gap, iy + sw_h}, insp_clip);
+        add_clipped_ctrl(kCtrlColorRain, {ix + (sw_w + sw_gap) * 2, iy, ix + iw, iy + sw_h}, insp_clip);
         iy += sw_h + sw_gap;
         const int sw_w2 = (iw - sw_gap) / 2;
-        add_ctrl(kCtrlColorBorder, {ix, iy, ix + sw_w2, iy + sw_h});
-        add_ctrl(kCtrlColorText, {ix + sw_w2 + sw_gap, iy, ix + iw, iy + sw_h});
+        add_clipped_ctrl(kCtrlColorBorder, {ix, iy, ix + sw_w2, iy + sw_h}, insp_clip);
+        add_clipped_ctrl(kCtrlColorText, {ix + sw_w2 + sw_gap, iy, ix + iw, iy + sw_h}, insp_clip);
         iy += sw_h + 12;
 
         // Sliders
-        add_ctrl(kCtrlKeyWidth, {ix, iy, ix + iw, iy + 40});
+        add_clipped_ctrl(kCtrlKeyWidth, {ix, iy, ix + iw, iy + 40}, insp_clip);
         iy += 44;
-        add_ctrl(kCtrlKeyHeight, {ix, iy, ix + iw, iy + 40});
+        add_clipped_ctrl(kCtrlKeyHeight, {ix, iy, ix + iw, iy + 40}, insp_clip);
         iy += 44;
-        add_ctrl(kCtrlBorderWidth, {ix, iy, ix + iw, iy + 40});
+        add_clipped_ctrl(kCtrlBorderWidth, {ix, iy, ix + iw, iy + 40}, insp_clip);
         iy += 44;
-        add_ctrl(kCtrlCornerRadius, {ix, iy, ix + iw, iy + 40});
+        add_clipped_ctrl(kCtrlCornerRadius, {ix, iy, ix + iw, iy + 40}, insp_clip);
         iy += 44;
-        add_ctrl(kCtrlFontSize, {ix, iy, ix + iw, iy + 40});
+        add_clipped_ctrl(kCtrlFontSize, {ix, iy, ix + iw, iy + 40}, insp_clip);
         iy += 48;
 
         // Counter checkbox & reset button
-        add_ctrl(kCtrlShowCounter, {ix, iy, ix + iw, iy + 28});
+        add_clipped_ctrl(kCtrlShowCounter, {ix, iy, ix + iw, iy + 28}, insp_clip);
         iy += 34;
-        add_ctrl(kCtrlResetCounter, {ix, iy, ix + iw, iy + 32});
+        add_clipped_ctrl(kCtrlResetCounter, {ix, iy, ix + iw, iy + 32}, insp_clip);
         iy += 42;
 
         // Visualizer section
-        if (pk && pk->key_type == "kps_visualizer") {
+        if (show_viz) {
             iy += 20;  // source label
             const int half_w = (iw - 6) / 2;
-            add_ctrl(kCtrlVizAudio, {ix, iy, ix + half_w, iy + 28});
-            add_ctrl(kCtrlVizKps, {ix + half_w + 6, iy, ix + iw, iy + 28});
+            add_clipped_ctrl(kCtrlVizAudio, {ix, iy, ix + half_w, iy + 28}, insp_clip);
+            add_clipped_ctrl(kCtrlVizKps, {ix + half_w + 6, iy, ix + iw, iy + 28}, insp_clip);
             iy += 36;
 
             iy += 20;  // style label
             const int third_w = (iw - 12) / 3;
-            add_ctrl(kCtrlVizBars, {ix, iy, ix + third_w, iy + 28});
-            add_ctrl(kCtrlVizWave, {ix + third_w + 6, iy, ix + third_w * 2 + 6, iy + 28});
-            add_ctrl(kCtrlVizLed, {ix + (third_w + 6) * 2, iy, ix + iw, iy + 28});
+            add_clipped_ctrl(kCtrlVizBars, {ix, iy, ix + third_w, iy + 28}, insp_clip);
+            add_clipped_ctrl(kCtrlVizWave, {ix + third_w + 6, iy, ix + third_w * 2 + 6, iy + 28}, insp_clip);
+            add_clipped_ctrl(kCtrlVizLed, {ix + (third_w + 6) * 2, iy, ix + iw, iy + 28}, insp_clip);
             iy += 36;
 
-            add_ctrl(kCtrlVizMirror, {ix, iy, ix + iw, iy + 28});
+            add_clipped_ctrl(kCtrlVizMirror, {ix, iy, ix + iw, iy + 28}, insp_clip);
             iy += 36;
         }
 
         // Delete button
-        add_ctrl(kCtrlDeleteKey, {ix, iy, ix + iw, iy + 34});
-        iy += 48;
-
-        inspector_content_h_ = (iy + inspector_scroll_) - (kTitleBarH + 42);
-        int insp_view = std::max(1, client_h_ - (kTitleBarH + 42));
-        inspector_scroll_ = std::clamp(inspector_scroll_, 0, std::max(0, inspector_content_h_ - insp_view));
+        add_clipped_ctrl(kCtrlDeleteKey, {ix, iy, ix + iw, iy + 34}, insp_clip);
 
         // Position Win32 EDIT controls if within visible inspector viewport
         const int clip_top = kTitleBarH + 42;
@@ -611,6 +688,7 @@ void EditorWindow::recompute_layout() {
             }
         }
         if (edit_keycode_) {
+            EnableWindow(edit_keycode_, show_code ? TRUE : FALSE);
             if (show_code && rc_code_edit.top >= clip_top && rc_code_edit.bottom <= client_h_) {
                 MoveWindow(edit_keycode_, rc_code_edit.left + 6, rc_code_edit.top + 4,
                            (rc_code_edit.right - rc_code_edit.left) - 12,
@@ -622,7 +700,10 @@ void EditorWindow::recompute_layout() {
         }
     } else {
         if (edit_label_) ShowWindow(edit_label_, SW_HIDE);
-        if (edit_keycode_) ShowWindow(edit_keycode_, SW_HIDE);
+        if (edit_keycode_) {
+            EnableWindow(edit_keycode_, FALSE);
+            ShowWindow(edit_keycode_, SW_HIDE);
+        }
     }
 }
 
@@ -643,9 +724,30 @@ void EditorWindow::sync_edit_controls() {
 }
 
 void EditorWindow::save_and_sync_overlay() {
+    if (save_debounce_pending_ && hwnd_) {
+        KillTimer(hwnd_, kSaveDebounceTimerId);
+    }
+    save_debounce_pending_ = false;
     save_app_config_state(base_dir_, cfg_);
     save_profile_counters(base_dir_, cfg_);
-    overlay_.reload_config();
+    overlay_.sync_config_in_memory();
+}
+
+void EditorWindow::schedule_debounced_save() {
+    save_debounce_pending_ = true;
+    if (hwnd_) {
+        SetTimer(hwnd_, kSaveDebounceTimerId, 300, nullptr);
+    }
+}
+
+void EditorWindow::flush_debounced_save() {
+    if (!save_debounce_pending_) return;
+    if (hwnd_) {
+        KillTimer(hwnd_, kSaveDebounceTimerId);
+    }
+    save_debounce_pending_ = false;
+    save_app_config_state(base_dir_, cfg_);
+    save_profile_counters(base_dir_, cfg_);
 }
 
 void EditorWindow::sync_listener_hook() {
@@ -707,12 +809,13 @@ void EditorWindow::paste_clipboard() {
     if (clipboard_.empty()) return;
     push_undo();
     selected_indices_.clear();
-    for (auto item : clipboard_) {
-        item.id = generate_key_id();
+    for (auto& item : clipboard_) {
         item.x += 1;
         item.y += 1;
-        item.counter = 0;
-        cfg_.keys.push_back(std::move(item));
+        KeyItem copy = item;
+        copy.id = generate_key_id();
+        copy.counter = 0;
+        cfg_.keys.push_back(std::move(copy));
         selected_indices_.insert(cfg_.keys.size() - 1);
     }
     recompute_layout();
@@ -754,10 +857,13 @@ void EditorWindow::nudge_selected(int dx, int dy) {
 std::string EditorWindow::generate_key_id() const {
     int max_n = 0;
     for (const auto& k : cfg_.keys) {
-        if (k.id.rfind("key_", 0) == 0) {
-            try {
-                max_n = std::max(max_n, std::stoi(k.id.substr(4)));
-            } catch (...) {
+        if (k.id.rfind("key_", 0) == 0 && k.id.size() > 4) {
+            int n = 0;
+            const char* begin = k.id.data() + 4;
+            const char* end = k.id.data() + k.id.size();
+            auto [ptr, ec] = std::from_chars(begin, end, n);
+            if (ec == std::errc{} && ptr == end) {
+                max_n = std::max(max_n, n);
             }
         }
     }
@@ -768,6 +874,7 @@ std::string EditorWindow::generate_key_id() const {
 
 void EditorWindow::add_key_via_dialog() {
     AddKeyResult res = show_add_key_dialog(hwnd_);
+    if (!hwnd_) return;
     if (!res.accepted) return;
 
     push_undo();
@@ -862,6 +969,7 @@ bool EditorWindow::open_color_picker(ColorField field) {
     cc.rgbResult = RGB(initial.r, initial.g, initial.b);
     cc.Flags = CC_FULLOPEN | CC_RGBINIT;
     if (!ChooseColorW(&cc)) return false;
+    if (!hwnd_) return false;
 
     push_undo();
     uint8_t r = GetRValue(cc.rgbResult);
@@ -882,6 +990,9 @@ bool EditorWindow::open_color_picker(ColorField field) {
             dst->r = r;
             dst->g = g;
             dst->b = b;
+            if (dst->a == 0) {
+                dst->a = 255;
+            }
             if (field == ColorField::Pressed) {
                 k.has_pressed_bg = true;
                 if (dst->a < 180) dst->a = 200;
@@ -899,80 +1010,122 @@ void EditorWindow::update_slider_from_x(SliderId slider, int x) {
     float t = (right > left) ? std::clamp(static_cast<float>(x - left) / static_cast<float>(right - left), 0.0f, 1.0f) : 0.0f;
     auto map_i = [&](int lo, int hi) { return lo + static_cast<int>(std::lround(t * (hi - lo))); };
 
+    bool changed = false;
     switch (slider) {
         case SliderId::RainSpeed: {
             int v = map_i(1, 30);
+            if (static_cast<int>(std::lround(cfg_.rain.speed_up)) == v &&
+                static_cast<int>(std::lround(cfg_.rain.grow_speed)) == v) {
+                return;
+            }
             cfg_.rain.speed_up = static_cast<float>(v);
             cfg_.rain.grow_speed = static_cast<float>(v);
+            changed = true;
             break;
         }
-        case SliderId::GridSize:
-            cfg_.display.grid_size = map_i(1, 10);
+        case SliderId::GridSize: {
+            int v = map_i(1, 10);
+            if (cfg_.display.grid_size == v) return;
+            cfg_.display.grid_size = v;
+            changed = true;
             break;
-        case SliderId::KeySpacing:
-            cfg_.display.key_spacing = map_i(-20, 20);
+        }
+        case SliderId::KeySpacing: {
+            int v = map_i(-20, 20);
+            if (cfg_.display.key_spacing == v) return;
+            cfg_.display.key_spacing = v;
+            changed = true;
             break;
+        }
         case SliderId::KeyWidth: {
             int v = map_i(20, 400);
-            for (size_t idx : selected_indices_)
-                if (idx < cfg_.keys.size()) cfg_.keys[idx].width = v;
+            for (size_t idx : selected_indices_) {
+                if (idx < cfg_.keys.size() && cfg_.keys[idx].width != v) {
+                    cfg_.keys[idx].width = v;
+                    changed = true;
+                }
+            }
             break;
         }
         case SliderId::KeyHeight: {
             int v = map_i(20, 400);
-            for (size_t idx : selected_indices_)
-                if (idx < cfg_.keys.size()) cfg_.keys[idx].height = v;
+            for (size_t idx : selected_indices_) {
+                if (idx < cfg_.keys.size() && cfg_.keys[idx].height != v) {
+                    cfg_.keys[idx].height = v;
+                    changed = true;
+                }
+            }
             break;
         }
         case SliderId::BorderWidth: {
             int v = map_i(0, 10);
-            for (size_t idx : selected_indices_)
-                if (idx < cfg_.keys.size()) cfg_.keys[idx].border_width = v;
+            for (size_t idx : selected_indices_) {
+                if (idx < cfg_.keys.size() && cfg_.keys[idx].border_width != v) {
+                    cfg_.keys[idx].border_width = v;
+                    changed = true;
+                }
+            }
             break;
         }
         case SliderId::CornerRadius: {
             int v = map_i(0, 30);
-            for (size_t idx : selected_indices_)
-                if (idx < cfg_.keys.size()) cfg_.keys[idx].corner_radius = v;
+            for (size_t idx : selected_indices_) {
+                if (idx < cfg_.keys.size() && cfg_.keys[idx].corner_radius != v) {
+                    cfg_.keys[idx].corner_radius = v;
+                    changed = true;
+                }
+            }
             break;
         }
         case SliderId::FontSize: {
             int v = map_i(8, 48);
-            for (size_t idx : selected_indices_)
-                if (idx < cfg_.keys.size()) cfg_.keys[idx].font_size = v;
+            for (size_t idx : selected_indices_) {
+                if (idx < cfg_.keys.size() && cfg_.keys[idx].font_size != v) {
+                    cfg_.keys[idx].font_size = v;
+                    changed = true;
+                }
+            }
             break;
         }
         default:
             return;
     }
-    overlay_.reload_config();
+    if (!changed) return;
+    overlay_.sync_config_in_memory();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void EditorWindow::handle_control_click(int id) {
     switch (id) {
-        case kCtrlSettings:
-            if (show_settings_dialog(hwnd_, base_dir_, cfg_, [this]() {
-                    overlay_.reload_config();
-                    recompute_layout();
-                    InvalidateRect(hwnd_, nullptr, FALSE);
-                })) {
+        case kCtrlSettings: {
+            bool changed = show_settings_dialog(hwnd_, base_dir_, cfg_, [this]() {
+                if (!hwnd_) return;
+                overlay_.sync_config_in_memory();
+                recompute_layout();
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            });
+            if (!hwnd_) return;
+            if (changed) {
                 recompute_layout();
                 InvalidateRect(hwnd_, nullptr, FALSE);
             }
             break;
+        }
         case kCtrlProfilePill:
-        case kCtrlProfiles:
-            if (show_profile_dialog(hwnd_, base_dir_, cfg_)) {
+        case kCtrlProfiles: {
+            bool changed = show_profile_dialog(hwnd_, base_dir_, cfg_);
+            if (!hwnd_) return;
+            if (changed) {
                 selected_indices_.clear();
                 inspector_open_ = false;
                 undo_stack_.clear();
                 redo_stack_.clear();
-                overlay_.reload_config();
+                overlay_.sync_config_in_memory();
                 recompute_layout();
                 InvalidateRect(hwnd_, nullptr, FALSE);
             }
             break;
+        }
         case kCtrlOverlayToggle:
             overlay_.show_overlay(!overlay_.is_visible());
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1111,27 +1264,28 @@ void EditorWindow::paint_titlebar(void* g_ptr) {
     auto& g = *static_cast<Gdiplus::Graphics*>(g_ptr);
 
     Gdiplus::SolidBrush tb_bg(gdip(kBgBase));
-    g.FillRectangle(&tb_bg, rc_titlebar_.left, rc_titlebar_.top,
-                    rc_titlebar_.right - rc_titlebar_.left, kTitleBarH);
+    g.FillRectangle(&tb_bg, static_cast<int>(rc_titlebar_.left), static_cast<int>(rc_titlebar_.top),
+                    static_cast<int>(rc_titlebar_.right - rc_titlebar_.left), kTitleBarH);
 
     Gdiplus::Pen border_pen(gdip(kBorderSubtle), 1.0f);
     g.DrawLine(&border_pen, 0, kTitleBarH - 1, client_w_, kTitleBarH - 1);
 
     auto find_rc = [&](int id) -> RECT {
         for (const auto& c : controls_)
-            if (c.id == id) return c.rc;
+            if (c.id == id) return c.draw_rc;
         return {};
     };
 
     // Settings gear button
     RECT rc_set = find_rc(kCtrlSettings);
     if (hover_ctrl_ == kCtrlSettings) fill_round_rect(g, rc_set, 6.0f, gdip(kBgHover));
-    draw_text(g, L"\u2699", rc_set, 16.0f, false, gdip(hover_ctrl_ == kCtrlSettings ? kTextPrimary : kTextMuted),
+    draw_text(g, font_cache_.get(), L"\u2699", rc_set, 16.0f, false,
+              gdip(hover_ctrl_ == kCtrlSettings ? kTextPrimary : kTextMuted),
               Gdiplus::StringAlignmentCenter);
 
     // Brand title
     RECT rc_brand{48, 0, 132, kTitleBarH};
-    draw_text(g, L"MercyKPS", rc_brand, 14.0f, true, gdip(kTextPrimary));
+    draw_text(g, font_cache_.get(), L"MercyKPS", rc_brand, 14.0f, true, gdip(kTextPrimary));
 
     // Profile pill
     RECT rc_prof = find_rc(kCtrlProfilePill);
@@ -1140,14 +1294,14 @@ void EditorWindow::paint_titlebar(void* g_ptr) {
     std::wstring stem = std::filesystem::path(I18n::utf8_to_wide(cfg_.last_profile)).stem().wstring();
     if (stem.empty()) stem = L"default";
     RECT rc_prof_txt{rc_prof.left + 10, rc_prof.top, rc_prof.right - 10, rc_prof.bottom};
-    draw_text(g, stem, rc_prof_txt, 11.5f, false, gdip(kTextSecondary), Gdiplus::StringAlignmentCenter);
+    draw_text(g, font_cache_.get(), stem, rc_prof_txt, 11.5f, false, gdip(kTextSecondary), Gdiplus::StringAlignmentCenter);
 
     // Overlay Show/Hide pill
     RECT rc_ov = find_rc(kCtrlOverlayToggle);
     const bool ov_on = overlay_.is_visible();
     fill_round_rect(g, rc_ov, 13.0f, gdip(ov_on ? kAccent : (hover_ctrl_ == kCtrlOverlayToggle ? kBgHover : kBgControl)));
     if (!ov_on) stroke_round_rect(g, rc_ov, 13.0f, gdip(hover_ctrl_ == kCtrlOverlayToggle ? kBorderHover : kBorderDefault));
-    draw_text(g, I18n::w(ov_on ? "overlay_on" : "overlay_off"), rc_ov, 11.5f, ov_on,
+    draw_text(g, font_cache_.get(), I18n::w(ov_on ? "overlay_on" : "overlay_off"), rc_ov, 11.5f, ov_on,
               gdip(ov_on ? kAccentFg : kTextMuted), Gdiplus::StringAlignmentCenter);
 
     // Min button
@@ -1195,79 +1349,105 @@ void EditorWindow::paint_sidebar(void* g_ptr) {
     g.DrawLine(&div_pen, static_cast<int>(rc_sidebar_.right - 1), static_cast<int>(rc_sidebar_.top),
                static_cast<int>(rc_sidebar_.right - 1), static_cast<int>(rc_sidebar_.bottom));
 
-    g.SetClip(Gdiplus::Rect(rc_sidebar_.left, rc_sidebar_.top,
-                            rc_sidebar_.right - rc_sidebar_.left - 1,
-                            rc_sidebar_.bottom - rc_sidebar_.top));
+    g.SetClip(Gdiplus::Rect(static_cast<int>(rc_sidebar_.left), static_cast<int>(rc_sidebar_.top),
+                            static_cast<int>(rc_sidebar_.right - rc_sidebar_.left - 1),
+                            static_cast<int>(rc_sidebar_.bottom - rc_sidebar_.top)));
 
-    auto find_rc = [&](int id) -> RECT {
-        for (const auto& c : controls_)
-            if (c.id == id) return c.rc;
-        return {};
+    auto find_rc = [&](int id, RECT& out) -> bool {
+        for (const auto& c : controls_) {
+            if (c.id == id) {
+                out = c.draw_rc;
+                return true;
+            }
+        }
+        return false;
     };
 
     const int sx = 12;
     const int sw = kSidebarW - 24;
     int sy = kTitleBarH + 12 - sidebar_scroll_;
+    RECT r{};
 
     // General card
     RECT c1{sx, sy, sx + sw, sy + 44};
     fill_round_rect(g, c1, 8.0f, gdip(kBgElevated));
     stroke_round_rect(g, c1, 8.0f, gdip(kBorderCard));
-    draw_checkbox_row(g, find_rc(kCtrlListener), I18n::w("enable_listener"),
-                      cfg_.enable_listener, hover_ctrl_ == kCtrlListener);
+    if (find_rc(kCtrlListener, r)) {
+        draw_checkbox_row(g, font_cache_.get(), r, I18n::w("enable_listener"),
+                          cfg_.enable_listener, hover_ctrl_ == kCtrlListener);
+    }
     sy += 54;
 
     // Rain card
     RECT c2{sx, sy, sx + sw, sy + 178};
     fill_round_rect(g, c2, 8.0f, gdip(kBgElevated));
     stroke_round_rect(g, c2, 8.0f, gdip(kBorderCard));
-    draw_checkbox_row(g, find_rc(kCtrlRainEnable), I18n::w("enable_rain"),
-                      cfg_.rain.enabled, hover_ctrl_ == kCtrlRainEnable);
-    draw_slider_row(g, find_rc(kCtrlRainSpeed), I18n::w("rain_speed"),
-                    static_cast<int>(std::lround(cfg_.rain.speed_up)), 1, 30,
-                    hover_ctrl_ == kCtrlRainSpeed, active_slider_ == SliderId::RainSpeed);
-    draw_checkbox_row(g, find_rc(kCtrlRainFade), I18n::w("rain_fade"),
-                      cfg_.rain.fade_enabled, hover_ctrl_ == kCtrlRainFade);
+    if (find_rc(kCtrlRainEnable, r)) {
+        draw_checkbox_row(g, font_cache_.get(), r, I18n::w("enable_rain"),
+                          cfg_.rain.enabled, hover_ctrl_ == kCtrlRainEnable);
+    }
+    if (find_rc(kCtrlRainSpeed, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("rain_speed"),
+                        static_cast<int>(std::lround(cfg_.rain.speed_up)), 1, 30,
+                        hover_ctrl_ == kCtrlRainSpeed, active_slider_ == SliderId::RainSpeed);
+    }
+    if (find_rc(kCtrlRainFade, r)) {
+        draw_checkbox_row(g, font_cache_.get(), r, I18n::w("rain_fade"),
+                          cfg_.rain.fade_enabled, hover_ctrl_ == kCtrlRainFade);
+    }
     RECT dir_lbl{sx + 10, sy + 118, sx + sw - 10, sy + 136};
-    draw_text(g, I18n::w("rain_direction"), dir_lbl, 11.5f, false, gdip(kTextMuted));
+    draw_text(g, font_cache_.get(), I18n::w("rain_direction"), dir_lbl, 11.5f, false, gdip(kTextMuted));
 
     const bool dir_up = (cfg_.rain.direction != "down");
-    RECT r_up = find_rc(kCtrlRainUp);
-    RECT r_dn = find_rc(kCtrlRainDown);
-    fill_round_rect(g, r_up, 5.0f, gdip(dir_up ? kAccent : (hover_ctrl_ == kCtrlRainUp ? kBgHover : kBgControl)));
-    if (!dir_up) stroke_round_rect(g, r_up, 5.0f, gdip(kBorderDefault));
-    draw_text(g, I18n::w("rain_up"), r_up, 11.5f, dir_up, gdip(dir_up ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
-
-    fill_round_rect(g, r_dn, 5.0f, gdip(!dir_up ? kAccent : (hover_ctrl_ == kCtrlRainDown ? kBgHover : kBgControl)));
-    if (dir_up) stroke_round_rect(g, r_dn, 5.0f, gdip(kBorderDefault));
-    draw_text(g, I18n::w("rain_down"), r_dn, 11.5f, !dir_up, gdip(!dir_up ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+    if (find_rc(kCtrlRainUp, r)) {
+        fill_round_rect(g, r, 5.0f, gdip(dir_up ? kAccent : (hover_ctrl_ == kCtrlRainUp ? kBgHover : kBgControl)));
+        if (!dir_up) stroke_round_rect(g, r, 5.0f, gdip(kBorderDefault));
+        draw_text(g, font_cache_.get(), I18n::w("rain_up"), r, 11.5f, dir_up,
+                  gdip(dir_up ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+    }
+    if (find_rc(kCtrlRainDown, r)) {
+        fill_round_rect(g, r, 5.0f, gdip(!dir_up ? kAccent : (hover_ctrl_ == kCtrlRainDown ? kBgHover : kBgControl)));
+        if (dir_up) stroke_round_rect(g, r, 5.0f, gdip(kBorderDefault));
+        draw_text(g, font_cache_.get(), I18n::w("rain_down"), r, 11.5f, !dir_up,
+                  gdip(!dir_up ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+    }
     sy += 188;
 
     // Display card
     RECT c3{sx, sy, sx + sw, sy + 168};
     fill_round_rect(g, c3, 8.0f, gdip(kBgElevated));
     stroke_round_rect(g, c3, 8.0f, gdip(kBorderCard));
-    draw_checkbox_row(g, find_rc(kCtrlShowGrid), I18n::w("show_grid"),
-                      cfg_.display.grid_visible, hover_ctrl_ == kCtrlShowGrid);
-    draw_checkbox_row(g, find_rc(kCtrlClickThrough), I18n::w("lock_overlay"),
-                      cfg_.display.click_through, hover_ctrl_ == kCtrlClickThrough);
-    draw_slider_row(g, find_rc(kCtrlGridSize), I18n::w("grid_size"),
-                    cfg_.display.grid_size, 1, 10,
-                    hover_ctrl_ == kCtrlGridSize, active_slider_ == SliderId::GridSize);
-    draw_slider_row(g, find_rc(kCtrlKeySpacing), I18n::w("key_spacing"),
-                    cfg_.display.key_spacing, -20, 20,
-                    hover_ctrl_ == kCtrlKeySpacing, active_slider_ == SliderId::KeySpacing);
+    if (find_rc(kCtrlShowGrid, r)) {
+        draw_checkbox_row(g, font_cache_.get(), r, I18n::w("show_grid"),
+                          cfg_.display.grid_visible, hover_ctrl_ == kCtrlShowGrid);
+    }
+    if (find_rc(kCtrlClickThrough, r)) {
+        draw_checkbox_row(g, font_cache_.get(), r, I18n::w("lock_overlay"),
+                          cfg_.display.click_through, hover_ctrl_ == kCtrlClickThrough);
+    }
+    if (find_rc(kCtrlGridSize, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("grid_size"),
+                        cfg_.display.grid_size, 1, 10,
+                        hover_ctrl_ == kCtrlGridSize, active_slider_ == SliderId::GridSize);
+    }
+    if (find_rc(kCtrlKeySpacing, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("key_spacing"),
+                        cfg_.display.key_spacing, -20, 20,
+                        hover_ctrl_ == kCtrlKeySpacing, active_slider_ == SliderId::KeySpacing);
+    }
 
     // Primary Add Key button
-    RECT r_add = find_rc(kCtrlAddKey);
-    fill_round_rect(g, r_add, 7.0f, gdip(hover_ctrl_ == kCtrlAddKey ? kTextSecondary : kAccent));
-    draw_text(g, I18n::w("add_key"), r_add, 13.0f, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+    if (find_rc(kCtrlAddKey, r)) {
+        fill_round_rect(g, r, 7.0f, gdip(hover_ctrl_ == kCtrlAddKey ? kTextSecondary : kAccent));
+        draw_text(g, font_cache_.get(), I18n::w("add_key"), r, 13.0f, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+    }
 
     // Profiles button
-    RECT r_prof = find_rc(kCtrlProfiles);
-    fill_round_rect(g, r_prof, 7.0f, gdip(hover_ctrl_ == kCtrlProfiles ? kBgHover : kBgControl));
-    stroke_round_rect(g, r_prof, 7.0f, gdip(hover_ctrl_ == kCtrlProfiles ? kBorderHover : kBorderDefault));
-    draw_text(g, I18n::w("profiles"), r_prof, 12.5f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+    if (find_rc(kCtrlProfiles, r)) {
+        fill_round_rect(g, r, 7.0f, gdip(hover_ctrl_ == kCtrlProfiles ? kBgHover : kBgControl));
+        stroke_round_rect(g, r, 7.0f, gdip(hover_ctrl_ == kCtrlProfiles ? kBorderHover : kBorderDefault));
+        draw_text(g, font_cache_.get(), I18n::w("profiles"), r, 12.5f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+    }
 
     g.ResetClip();
 }
@@ -1280,9 +1460,9 @@ void EditorWindow::paint_canvas(void* g_ptr) {
                     static_cast<int>(rc_canvas_.right - rc_canvas_.left),
                     static_cast<int>(rc_canvas_.bottom - rc_canvas_.top));
 
-    g.SetClip(Gdiplus::Rect(rc_canvas_.left, rc_canvas_.top,
-                            rc_canvas_.right - rc_canvas_.left,
-                            rc_canvas_.bottom - rc_canvas_.top));
+    g.SetClip(Gdiplus::Rect(static_cast<int>(rc_canvas_.left), static_cast<int>(rc_canvas_.top),
+                            static_cast<int>(rc_canvas_.right - rc_canvas_.left),
+                            static_cast<int>(rc_canvas_.bottom - rc_canvas_.top)));
 
     // Grid lines
     if (cfg_.display.grid_visible) {
@@ -1312,7 +1492,9 @@ void EditorWindow::paint_canvas(void* g_ptr) {
     for (size_t i = 0; i < cfg_.keys.size(); ++i) {
         const auto& k = cfg_.keys[i];
         RECT kr = key_canvas_rect(k);
-        const float rad = static_cast<float>(std::clamp(k.corner_radius, 0, std::min<int>(k.width, k.height) / 2));
+        const int max_rad = std::max(0, std::min<int>(static_cast<int>(kr.right - kr.left),
+                                                      static_cast<int>(kr.bottom - kr.top)) / 2);
+        const float rad = static_cast<float>(std::clamp(k.corner_radius, 0, max_rad));
 
         // Background
         Gdiplus::Color bg_col(k.bg_color.a, k.bg_color.r, k.bg_color.g, k.bg_color.b);
@@ -1334,14 +1516,14 @@ void EditorWindow::paint_canvas(void* g_ptr) {
             if (k.show_counter) {
                 txt_rc.bottom = kr.top + (kr.bottom - kr.top) * 62 / 100;
             }
-            draw_text(g, label, txt_rc, static_cast<float>(std::max(8, k.font_size)), k.font_bold,
+            draw_text(g, font_cache_.get(), label, txt_rc, static_cast<float>(std::max(8, k.font_size)), k.font_bold,
                       tc, Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter);
 
             if (k.show_counter) {
                 RECT cnt_rc{kr.left, kr.top + (kr.bottom - kr.top) * 56 / 100, kr.right, kr.bottom - 3};
                 Gdiplus::Color cc(static_cast<BYTE>(std::max(120, static_cast<int>(k.text_color.a) - 40)),
                                   k.text_color.r, k.text_color.g, k.text_color.b);
-                draw_text(g, std::to_wstring(k.counter), cnt_rc,
+                draw_text(g, font_cache_.get(), std::to_wstring(k.counter), cnt_rc,
                           static_cast<float>(std::clamp(k.counter_size, 9, 20)), false,
                           cc, Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter);
             }
@@ -1382,7 +1564,7 @@ void EditorWindow::paint_canvas(void* g_ptr) {
                             ? (I18n::is_zh() ? L"格式刷已激活 · 点击目标按键应用样式 · 按 Esc 退出"
                                              : L"Format Painter Active · Click target key · Press Esc to exit")
                             : I18n::w("edit_hint");
-    draw_text(g, hint, hint_rc, 11.5f, format_painter_active_,
+    draw_text(g, font_cache_.get(), hint, hint_rc, 11.5f, format_painter_active_,
               gdip(format_painter_active_ ? kAccent : kTextDim));
 
     g.ResetClip();
@@ -1405,10 +1587,14 @@ void EditorWindow::paint_inspector(void* g_ptr) {
     g.DrawLine(&div_pen, static_cast<int>(rc_inspector_.left), kTitleBarH + 41,
                static_cast<int>(rc_inspector_.right), kTitleBarH + 41);
 
-    auto find_rc = [&](int id) -> RECT {
-        for (const auto& c : controls_)
-            if (c.id == id) return c.rc;
-        return {};
+    auto find_rc = [&](int id, RECT& out) -> bool {
+        for (const auto& c : controls_) {
+            if (c.id == id) {
+                out = c.draw_rc;
+                return true;
+            }
+        }
+        return false;
     };
 
     // Inspector header
@@ -1417,10 +1603,10 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         title += L" · " + std::to_wstring(selected_indices_.size());
     }
     RECT hdr_rc{rc_inspector_.left + 14, kTitleBarH + 4, rc_inspector_.right - 44, kTitleBarH + 38};
-    draw_text(g, title, hdr_rc, 13.0f, true, gdip(kTextPrimary));
-    RECT rc_ic = find_rc(kCtrlInspClose);
-    if (hover_ctrl_ == kCtrlInspClose) fill_round_rect(g, rc_ic, 5.0f, gdip(kBgHover));
-    {
+    draw_text(g, font_cache_.get(), title, hdr_rc, 13.0f, true, gdip(kTextPrimary));
+    RECT rc_ic{};
+    if (find_rc(kCtrlInspClose, rc_ic)) {
+        if (hover_ctrl_ == kCtrlInspClose) fill_round_rect(g, rc_ic, 5.0f, gdip(kBgHover));
         float cx = (rc_ic.left + rc_ic.right) * 0.5f;
         float cy = (rc_ic.top + rc_ic.bottom) * 0.5f;
         Gdiplus::Pen pen(gdip(hover_ctrl_ == kCtrlInspClose ? kTextPrimary : kTextMuted), 1.4f);
@@ -1428,7 +1614,7 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         g.DrawLine(&pen, cx + 4.0f, cy - 4.0f, cx - 4.0f, cy + 4.0f);
     }
 
-    g.SetClip(Gdiplus::Rect(rc_inspector_.left + 1, kTitleBarH + 42,
+    g.SetClip(Gdiplus::Rect(static_cast<int>(rc_inspector_.left + 1), kTitleBarH + 42,
                             kInspectorW - 1, client_h_ - (kTitleBarH + 42)));
 
     const int ix = rc_inspector_.left + 14;
@@ -1437,16 +1623,16 @@ void EditorWindow::paint_inspector(void* g_ptr) {
 
     // Label edit chrome
     RECT r_llbl{ix, iy, ix + iw, iy + 18};
-    draw_text(g, I18n::w("nickname"), r_llbl, 11.5f, false, gdip(kTextMuted));
+    draw_text(g, font_cache_.get(), I18n::w("nickname"), r_llbl, 11.5f, false, gdip(kTextMuted));
     RECT r_lbox{ix, iy + 20, ix + iw, iy + 46};
     fill_round_rect(g, r_lbox, 6.0f, gdip(kBgControl));
     stroke_round_rect(g, r_lbox, 6.0f, gdip(kBorderDefault));
     iy += 54;
 
-    // KeyCode edit chrome
-    if (pk->key_type == "normal") {
+    // KeyCode edit chrome (only for single-selected normal keys)
+    if (pk->key_type == "normal" && selected_indices_.size() == 1) {
         RECT r_klbl{ix, iy, ix + iw, iy + 18};
-        draw_text(g, I18n::w("key_code"), r_klbl, 11.5f, false, gdip(kTextMuted));
+        draw_text(g, font_cache_.get(), I18n::w("key_code"), r_klbl, 11.5f, false, gdip(kTextMuted));
         RECT r_kbox{ix, iy + 20, ix + iw, iy + 46};
         fill_round_rect(g, r_kbox, 6.0f, gdip(kBgControl));
         stroke_round_rect(g, r_kbox, 6.0f, gdip(kBorderDefault));
@@ -1455,7 +1641,8 @@ void EditorWindow::paint_inspector(void* g_ptr) {
 
     // Color swatches
     auto draw_swatch = [&](int id, const std::wstring& lbl, const ColorRGBA& col) {
-        RECT r = find_rc(id);
+        RECT r{};
+        if (!find_rc(id, r)) return;
         fill_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == id ? kBgHover : kBgControl));
         stroke_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == id ? kBorderHover : kBorderDefault));
         RECT box{r.left + 6, r.top + 9, r.left + 26, r.bottom - 9};
@@ -1467,7 +1654,7 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         g.DrawRectangle(&bpen, static_cast<int>(box.left), static_cast<int>(box.top),
                         static_cast<int>(box.right - box.left - 1), static_cast<int>(box.bottom - box.top - 1));
         RECT tr{box.right + 6, r.top, r.right - 4, r.bottom};
-        draw_text(g, lbl, tr, 11.0f, false, gdip(kTextSecondary));
+        draw_text(g, font_cache_.get(), lbl, tr, 11.0f, false, gdip(kTextSecondary));
     };
 
     ColorRGBA pressed_preview = resolve_pressed_bg(*pk);
@@ -1478,93 +1665,131 @@ void EditorWindow::paint_inspector(void* g_ptr) {
     draw_swatch(kCtrlColorText, I18n::w("text_color"), pk->text_color);
 
     // Sliders
-    draw_slider_row(g, find_rc(kCtrlKeyWidth), I18n::w("width"), pk->width, 20, 400,
-                    hover_ctrl_ == kCtrlKeyWidth, active_slider_ == SliderId::KeyWidth);
-    draw_slider_row(g, find_rc(kCtrlKeyHeight), I18n::w("height"), pk->height, 20, 400,
-                    hover_ctrl_ == kCtrlKeyHeight, active_slider_ == SliderId::KeyHeight);
-    draw_slider_row(g, find_rc(kCtrlBorderWidth), I18n::w("border_width"), pk->border_width, 0, 10,
-                    hover_ctrl_ == kCtrlBorderWidth, active_slider_ == SliderId::BorderWidth);
-    draw_slider_row(g, find_rc(kCtrlCornerRadius), I18n::w("corner_radius"), pk->corner_radius, 0, 30,
-                    hover_ctrl_ == kCtrlCornerRadius, active_slider_ == SliderId::CornerRadius);
-    draw_slider_row(g, find_rc(kCtrlFontSize), I18n::w("font_size"), pk->font_size, 8, 48,
-                    hover_ctrl_ == kCtrlFontSize, active_slider_ == SliderId::FontSize);
+    RECT r{};
+    if (find_rc(kCtrlKeyWidth, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("width"), pk->width, 20, 400,
+                        hover_ctrl_ == kCtrlKeyWidth, active_slider_ == SliderId::KeyWidth);
+    }
+    if (find_rc(kCtrlKeyHeight, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("height"), pk->height, 20, 400,
+                        hover_ctrl_ == kCtrlKeyHeight, active_slider_ == SliderId::KeyHeight);
+    }
+    if (find_rc(kCtrlBorderWidth, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("border_width"), pk->border_width, 0, 10,
+                        hover_ctrl_ == kCtrlBorderWidth, active_slider_ == SliderId::BorderWidth);
+    }
+    if (find_rc(kCtrlCornerRadius, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("corner_radius"), pk->corner_radius, 0, 30,
+                        hover_ctrl_ == kCtrlCornerRadius, active_slider_ == SliderId::CornerRadius);
+    }
+    if (find_rc(kCtrlFontSize, r)) {
+        draw_slider_row(g, font_cache_.get(), r, I18n::w("font_size"), pk->font_size, 8, 48,
+                        hover_ctrl_ == kCtrlFontSize, active_slider_ == SliderId::FontSize);
+    }
 
     // Counter controls
-    draw_checkbox_row(g, find_rc(kCtrlShowCounter), I18n::w("show_counter"),
-                      pk->show_counter, hover_ctrl_ == kCtrlShowCounter);
-    RECT r_rst = find_rc(kCtrlResetCounter);
-    fill_round_rect(g, r_rst, 6.0f, gdip(hover_ctrl_ == kCtrlResetCounter ? kBgHover : kBgControl));
-    stroke_round_rect(g, r_rst, 6.0f, gdip(hover_ctrl_ == kCtrlResetCounter ? kBorderHover : kBorderDefault));
-    draw_text(g, I18n::w("reset_counter"), r_rst, 12.0f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+    if (find_rc(kCtrlShowCounter, r)) {
+        draw_checkbox_row(g, font_cache_.get(), r, I18n::w("show_counter"),
+                          pk->show_counter, hover_ctrl_ == kCtrlShowCounter);
+    }
+    if (find_rc(kCtrlResetCounter, r)) {
+        fill_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlResetCounter ? kBgHover : kBgControl));
+        stroke_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlResetCounter ? kBorderHover : kBorderDefault));
+        draw_text(g, font_cache_.get(), I18n::w("reset_counter"), r, 12.0f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+    }
 
     // Visualizer options
     if (pk->key_type == "kps_visualizer") {
-        RECT r_va = find_rc(kCtrlVizAudio);
-        RECT r_vk = find_rc(kCtrlVizKps);
-        RECT r_slbl{ix, r_va.top - 20, ix + iw, r_va.top - 2};
-        draw_text(g, I18n::w("viz_source"), r_slbl, 11.5f, false, gdip(kTextMuted));
+        RECT r_va{}, r_vk{};
+        bool has_va = find_rc(kCtrlVizAudio, r_va);
+        bool has_vk = find_rc(kCtrlVizKps, r_vk);
+        if (has_va || has_vk) {
+            const RECT& ref = has_va ? r_va : r_vk;
+            RECT r_slbl{ix, ref.top - 20, ix + iw, ref.top - 2};
+            draw_text(g, font_cache_.get(), I18n::w("viz_source"), r_slbl, 11.5f, false, gdip(kTextMuted));
+        }
 
         bool is_audio = (pk->viz_source != "kps");
-        fill_round_rect(g, r_va, 5.0f, gdip(is_audio ? kAccent : (hover_ctrl_ == kCtrlVizAudio ? kBgHover : kBgControl)));
-        if (!is_audio) stroke_round_rect(g, r_va, 5.0f, gdip(kBorderDefault));
-        draw_text(g, I18n::w("viz_audio"), r_va, 11.5f, is_audio, gdip(is_audio ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+        if (has_va) {
+            fill_round_rect(g, r_va, 5.0f, gdip(is_audio ? kAccent : (hover_ctrl_ == kCtrlVizAudio ? kBgHover : kBgControl)));
+            if (!is_audio) stroke_round_rect(g, r_va, 5.0f, gdip(kBorderDefault));
+            draw_text(g, font_cache_.get(), I18n::w("viz_audio"), r_va, 11.5f, is_audio,
+                      gdip(is_audio ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+        }
+        if (has_vk) {
+            fill_round_rect(g, r_vk, 5.0f, gdip(!is_audio ? kAccent : (hover_ctrl_ == kCtrlVizKps ? kBgHover : kBgControl)));
+            if (is_audio) stroke_round_rect(g, r_vk, 5.0f, gdip(kBorderDefault));
+            draw_text(g, font_cache_.get(), I18n::w("viz_kps"), r_vk, 11.5f, !is_audio,
+                      gdip(!is_audio ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+        }
 
-        fill_round_rect(g, r_vk, 5.0f, gdip(!is_audio ? kAccent : (hover_ctrl_ == kCtrlVizKps ? kBgHover : kBgControl)));
-        if (is_audio) stroke_round_rect(g, r_vk, 5.0f, gdip(kBorderDefault));
-        draw_text(g, I18n::w("viz_kps"), r_vk, 11.5f, !is_audio, gdip(!is_audio ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+        RECT r_vb{}, r_vw{}, r_vl{};
+        bool has_vb = find_rc(kCtrlVizBars, r_vb);
+        bool has_vw = find_rc(kCtrlVizWave, r_vw);
+        bool has_vl = find_rc(kCtrlVizLed, r_vl);
+        if (has_vb || has_vw || has_vl) {
+            const RECT& ref = has_vb ? r_vb : (has_vw ? r_vw : r_vl);
+            RECT r_stlbl{ix, ref.top - 20, ix + iw, ref.top - 2};
+            draw_text(g, font_cache_.get(), I18n::w("viz_style"), r_stlbl, 11.5f, false, gdip(kTextMuted));
+        }
 
-        RECT r_vb = find_rc(kCtrlVizBars);
-        RECT r_vw = find_rc(kCtrlVizWave);
-        RECT r_vl = find_rc(kCtrlVizLed);
-        RECT r_stlbl{ix, r_vb.top - 20, ix + iw, r_vb.top - 2};
-        draw_text(g, I18n::w("viz_style"), r_stlbl, 11.5f, false, gdip(kTextMuted));
-
-        auto draw_seg = [&](const RECT& r, int cid, const std::wstring& l, bool act) {
-            fill_round_rect(g, r, 5.0f, gdip(act ? kAccent : (hover_ctrl_ == cid ? kBgHover : kBgControl)));
-            if (!act) stroke_round_rect(g, r, 5.0f, gdip(kBorderDefault));
-            draw_text(g, l, r, 11.0f, act, gdip(act ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
+        auto draw_seg = [&](const RECT& sr, int cid, const std::wstring& l, bool act) {
+            fill_round_rect(g, sr, 5.0f, gdip(act ? kAccent : (hover_ctrl_ == cid ? kBgHover : kBgControl)));
+            if (!act) stroke_round_rect(g, sr, 5.0f, gdip(kBorderDefault));
+            draw_text(g, font_cache_.get(), l, sr, 11.0f, act, gdip(act ? kAccentFg : kTextSecondary), Gdiplus::StringAlignmentCenter);
         };
-        draw_seg(r_vb, kCtrlVizBars, I18n::w("viz_bars"), pk->viz_style == "bars" || pk->viz_style.empty());
-        draw_seg(r_vw, kCtrlVizWave, I18n::w("viz_wave"), pk->viz_style == "wave");
-        draw_seg(r_vl, kCtrlVizLed, I18n::w("viz_led"), pk->viz_style == "led");
+        if (has_vb) draw_seg(r_vb, kCtrlVizBars, I18n::w("viz_bars"), pk->viz_style == "bars" || pk->viz_style.empty());
+        if (has_vw) draw_seg(r_vw, kCtrlVizWave, I18n::w("viz_wave"), pk->viz_style == "wave");
+        if (has_vl) draw_seg(r_vl, kCtrlVizLed, I18n::w("viz_led"), pk->viz_style == "led");
 
-        draw_checkbox_row(g, find_rc(kCtrlVizMirror), I18n::w("viz_mirror"),
-                          pk->viz_mirror, hover_ctrl_ == kCtrlVizMirror);
+        if (find_rc(kCtrlVizMirror, r)) {
+            draw_checkbox_row(g, font_cache_.get(), r, I18n::w("viz_mirror"),
+                              pk->viz_mirror, hover_ctrl_ == kCtrlVizMirror);
+        }
     }
 
     // Delete button
-    RECT r_del = find_rc(kCtrlDeleteKey);
-    fill_round_rect(g, r_del, 6.0f, gdip(hover_ctrl_ == kCtrlDeleteKey ? kDangerBgHover : kDangerBg));
-    stroke_round_rect(g, r_del, 6.0f, gdip(hover_ctrl_ == kCtrlDeleteKey ? kDanger : kDangerBorder));
-    draw_text(g, I18n::w("delete_key"), r_del, 12.5f, true, gdip(kDangerFg), Gdiplus::StringAlignmentCenter);
+    if (find_rc(kCtrlDeleteKey, r)) {
+        fill_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlDeleteKey ? kDangerBgHover : kDangerBg));
+        stroke_round_rect(g, r, 6.0f, gdip(hover_ctrl_ == kCtrlDeleteKey ? kDanger : kDangerBorder));
+        draw_text(g, font_cache_.get(), I18n::w("delete_key"), r, 12.5f, true, gdip(kDangerFg), Gdiplus::StringAlignmentCenter);
+    }
 
     g.ResetClip();
 }
 
 void EditorWindow::paint() {
+    if (!hwnd_ || IsIconic(hwnd_) || client_w_ <= 0 || client_h_ <= 0) {
+        PAINTSTRUCT ps{};
+        BeginPaint(hwnd_, &ps);
+        EndPaint(hwnd_, &ps);
+        return;
+    }
+
     PAINTSTRUCT ps{};
     HDC hdc = BeginPaint(hwnd_, &ps);
-    HDC mem = CreateCompatibleDC(hdc);
-    HBITMAP bmp = CreateCompatibleBitmap(hdc, client_w_, client_h_);
-    HGDIOBJ old = SelectObject(mem, bmp);
+    ensure_backbuffer(hdc, client_w_, client_h_);
+    if (!back_dc_) {
+        EndPaint(hwnd_, &ps);
+        return;
+    }
 
-    Gdiplus::Graphics g(mem);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+    {
+        Gdiplus::Graphics g(back_dc_);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-    paint_titlebar(&g);
-    paint_sidebar(&g);
-    paint_canvas(&g);
-    paint_inspector(&g);
+        paint_titlebar(&g);
+        paint_sidebar(&g);
+        paint_canvas(&g);
+        paint_inspector(&g);
 
-    // Subtle 1px outer frame
-    Gdiplus::Pen frame_pen(gdip(kBorderCard), 1.0f);
-    g.DrawRectangle(&frame_pen, 0, 0, client_w_ - 1, client_h_ - 1);
+        // Subtle 1px outer frame
+        Gdiplus::Pen frame_pen(gdip(kBorderCard), 1.0f);
+        g.DrawRectangle(&frame_pen, 0, 0, client_w_ - 1, client_h_ - 1);
+    }
 
-    BitBlt(hdc, 0, 0, client_w_, client_h_, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, old);
-    DeleteObject(bmp);
-    DeleteDC(mem);
+    BitBlt(hdc, 0, 0, client_w_, client_h_, back_dc_, 0, 0, SRCCOPY);
     EndPaint(hwnd_, &ps);
 }
 
@@ -1578,8 +1803,27 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_SIZE:
+            if (wParam == SIZE_MINIMIZED) return 0;
             recompute_layout();
             InvalidateRect(hwnd_, nullptr, FALSE);
+            return 0;
+
+        case WM_TIMER:
+            if (wParam == kSaveDebounceTimerId) {
+                flush_debounced_save();
+                return 0;
+            }
+            break;
+
+        case WM_QUERYENDSESSION:
+            return TRUE;
+
+        case WM_ENDSESSION:
+            if (wParam) {
+                flush_debounced_save();
+                force_close_ = true;
+                if (hwnd_) DestroyWindow(hwnd_);
+            }
             return 0;
 
         case WM_GETMINMAXINFO: {
@@ -1640,33 +1884,49 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_COMMAND: {
             const int cid = LOWORD(wParam);
             const int code = HIWORD(wParam);
-            if (code == EN_CHANGE && !syncing_edits_ && !selected_indices_.empty()) {
-                if (cid == kEditLabelId && edit_label_) {
-                    wchar_t buf[128] = {};
-                    GetWindowTextW(edit_label_, buf, 128);
-                    std::string utf8 = I18n::wide_to_utf8(buf);
-                    for (size_t idx : selected_indices_) {
-                        if (idx < cfg_.keys.size()) {
-                            cfg_.keys[idx].display_name = utf8;
-                            cfg_.keys[idx].nickname.clear();
-                        }
+            if (cid == kEditLabelId || cid == kEditKeyCodeId) {
+                if (code == EN_SETFOCUS) {
+                    edit_undo_pushed_ = false;
+                    return 0;
+                }
+                if (code == EN_KILLFOCUS) {
+                    edit_undo_pushed_ = false;
+                    flush_debounced_save();
+                    return 0;
+                }
+                if (code == EN_CHANGE && !syncing_edits_ && !selected_indices_.empty()) {
+                    if (!edit_undo_pushed_) {
+                        push_undo();
+                        edit_undo_pushed_ = true;
                     }
-                    save_and_sync_overlay();
-                    InvalidateRect(hwnd_, &rc_canvas_, FALSE);
-                } else if (cid == kEditKeyCodeId && edit_keycode_) {
-                    wchar_t buf[64] = {};
-                    GetWindowTextW(edit_keycode_, buf, 64);
-                    std::string utf8 = I18n::wide_to_utf8(buf);
-                    std::transform(utf8.begin(), utf8.end(), utf8.begin(),
-                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    for (size_t idx : selected_indices_) {
+                    if (cid == kEditLabelId && edit_label_) {
+                        wchar_t buf[128] = {};
+                        GetWindowTextW(edit_label_, buf, 128);
+                        std::string utf8 = I18n::wide_to_utf8(buf);
+                        for (size_t idx : selected_indices_) {
+                            if (idx < cfg_.keys.size()) {
+                                cfg_.keys[idx].display_name = utf8;
+                                cfg_.keys[idx].nickname.clear();
+                            }
+                        }
+                        overlay_.sync_config_in_memory();
+                        schedule_debounced_save();
+                        InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                    } else if (cid == kEditKeyCodeId && edit_keycode_ && selected_indices_.size() == 1) {
+                        wchar_t buf[64] = {};
+                        GetWindowTextW(edit_keycode_, buf, 64);
+                        std::string utf8 = I18n::wide_to_utf8(buf);
+                        std::transform(utf8.begin(), utf8.end(), utf8.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        size_t idx = *selected_indices_.begin();
                         if (idx < cfg_.keys.size() && cfg_.keys[idx].key_type == "normal") {
                             cfg_.keys[idx].key_code = utf8;
                         }
+                        overlay_.sync_config_in_memory();
+                        schedule_debounced_save();
                     }
-                    save_and_sync_overlay();
+                    return 0;
                 }
-                return 0;
             }
             break;
         }
@@ -1713,13 +1973,18 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                     const double step = 60.0 / std::max(1, cfg_.display.grid_size);
                     const int gdx = static_cast<int>(std::lround(dx / step));
                     const int gdy = static_cast<int>(std::lround(dy / step));
+                    if (gdx == last_drag_gdx_ && gdy == last_drag_gdy_) {
+                        return 0;
+                    }
+                    last_drag_gdx_ = gdx;
+                    last_drag_gdy_ = gdy;
                     for (const auto& [idx, orig] : drag_orig_positions_) {
                         if (idx < cfg_.keys.size()) {
                             cfg_.keys[idx].x = std::max(0, static_cast<int>(orig.x) + gdx);
                             cfg_.keys[idx].y = std::max(0, static_cast<int>(orig.y) + gdy);
                         }
                     }
-                    overlay_.reload_config();
+                    overlay_.sync_config_in_memory();
                     InvalidateRect(hwnd_, &rc_canvas_, FALSE);
                 }
                 return 0;
@@ -1733,7 +1998,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                     std::max(marquee_start_.x, marquee_curr_.x),
                     std::max(marquee_start_.y, marquee_curr_.y),
                 };
-                selected_indices_.clear();
+                selected_indices_ = marquee_base_selection_;
                 for (size_t i = 0; i < cfg_.keys.size(); ++i) {
                     if (rects_intersect(mr, key_canvas_rect(cfg_.keys[i]))) {
                         selected_indices_.insert(i);
@@ -1756,6 +2021,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSELEAVE:
             tracking_mouse_ = false;
             hover_ctrl_ = kCtrlNone;
+            pressed_ctrl_ = kCtrlNone;
             hover_key_idx_ = -1;
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
@@ -1773,7 +2039,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                     active_slider_ = sid;
                     for (const auto& c : controls_) {
                         if (c.id == cid) {
-                            active_slider_track_ = c.rc;
+                            active_slider_track_ = c.draw_rc;
                             break;
                         }
                     }
@@ -1820,6 +2086,8 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                     dragging_keys_ = true;
                     drag_moved_ = false;
                     drag_start_pt_ = {x, y};
+                    last_drag_gdx_ = 0;
+                    last_drag_gdy_ = 0;
                     drag_orig_positions_.clear();
                     for (size_t s : selected_indices_) {
                         if (s < cfg_.keys.size()) {
@@ -1836,6 +2104,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                         selected_indices_.clear();
                         recompute_layout();
                     }
+                    marquee_base_selection_ = selected_indices_;
                     marquee_active_ = true;
                     marquee_start_ = {x, y};
                     marquee_curr_ = {x, y};
@@ -1853,6 +2122,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
 
             if (active_slider_ != SliderId::None) {
                 active_slider_ = SliderId::None;
+                pressed_ctrl_ = kCtrlNone;
                 ReleaseCapture();
                 save_and_sync_overlay();
                 InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1860,9 +2130,11 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
 
             if (dragging_keys_) {
+                bool moved = drag_moved_;
                 dragging_keys_ = false;
+                drag_moved_ = false;
                 ReleaseCapture();
-                if (drag_moved_) {
+                if (moved) {
                     save_and_sync_overlay();
                 }
                 InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1884,15 +2156,23 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (cid != kCtrlNone && cid == prev_pressed) {
                 handle_control_click(cid);
             }
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
 
-        case WM_CAPTURECHANGED:
+        case WM_CAPTURECHANGED: {
+            bool need_save = (active_slider_ != SliderId::None) || (dragging_keys_ && drag_moved_);
             active_slider_ = SliderId::None;
             dragging_keys_ = false;
+            drag_moved_ = false;
             marquee_active_ = false;
+            pressed_ctrl_ = kCtrlNone;
+            if (need_save) {
+                save_and_sync_overlay();
+            }
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
+        }
 
         case WM_LBUTTONDBLCLK: {
             int x = GET_X_LPARAM(lParam);
@@ -1940,6 +2220,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                 UINT cmd = static_cast<UINT>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                                                             scr.x, scr.y, 0, hwnd_, nullptr));
                 DestroyMenu(menu);
+                if (!hwnd_) return 0;
 
                 if (cmd == kCtxEdit) {
                     inspector_open_ = true;
@@ -1959,6 +2240,40 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         case WM_KEYDOWN: {
+            if (dragging_keys_ || active_slider_ != SliderId::None || marquee_active_) {
+                if (wParam == VK_ESCAPE) {
+                    if (dragging_keys_) {
+                        if (drag_moved_) {
+                            for (const auto& [idx, orig] : drag_orig_positions_) {
+                                if (idx < cfg_.keys.size()) {
+                                    cfg_.keys[idx].x = static_cast<int>(orig.x);
+                                    cfg_.keys[idx].y = static_cast<int>(orig.y);
+                                }
+                            }
+                            if (!undo_stack_.empty()) {
+                                undo_stack_.pop_back();
+                            }
+                            overlay_.sync_config_in_memory();
+                        }
+                        dragging_keys_ = false;
+                        drag_moved_ = false;
+                        ReleaseCapture();
+                    } else if (active_slider_ != SliderId::None) {
+                        active_slider_ = SliderId::None;
+                        pressed_ctrl_ = kCtrlNone;
+                        ReleaseCapture();
+                    } else if (marquee_active_) {
+                        marquee_active_ = false;
+                        selected_indices_ = marquee_base_selection_;
+                        ReleaseCapture();
+                        recompute_layout();
+                        sync_edit_controls();
+                    }
+                    InvalidateRect(hwnd_, nullptr, FALSE);
+                }
+                return 0;
+            }
+
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
@@ -2003,6 +2318,7 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         case WM_CLOSE:
+            flush_debounced_save();
             if (force_close_) {
                 DestroyWindow(hwnd_);
             } else {
