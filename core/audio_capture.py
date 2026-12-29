@@ -137,85 +137,111 @@ class AudioCapture:
                 return None, self._sample_rate
             return self._ring.copy(), self._sample_rate
 
+    def _resolve_loopback_device(self, pa):
+        loopback_device = None
+
+        if self._device_name and self._device_name != "default":
+            for i in range(pa.get_device_count()):
+                d = pa.get_device_info_by_index(i)
+                if d.get("isLoopbackDevice") and d["name"] == self._device_name:
+                    loopback_device = d
+                    break
+
+        if loopback_device is None and hasattr(pa, "get_default_wasapi_loopback"):
+            try:
+                loopback_device = pa.get_default_wasapi_loopback()
+            except Exception:
+                loopback_device = None
+
+        if loopback_device is None:
+            wasapi_info = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+            default_speakers_idx = wasapi_info["defaultOutputDevice"]
+            device_info = pa.get_device_info_by_index(default_speakers_idx)
+            base_name = device_info["name"]
+
+            for i in range(pa.get_device_count()):
+                d = pa.get_device_info_by_index(i)
+                if d.get("isLoopbackDevice") and (
+                    d["name"] == base_name or d["name"].startswith(base_name)
+                ):
+                    loopback_device = d
+                    break
+
+        return loopback_device
+
+    def _sleep_interruptible(self, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while self._running and time.monotonic() < deadline:
+            time.sleep(0.1)
+
     def _run(self):
-        pa = self.get_pa()
-        if pa is None:
-            self.error = "pyaudiowpatch not installed or failed to initialize"
-            self._last_fail_time = time.monotonic()
-            self._running = False
-            return
-
-        try:
-            loopback_device = None
-
-            if self._device_name and self._device_name != "default":
-                for i in range(pa.get_device_count()):
-                    d = pa.get_device_info_by_index(i)
-                    if d.get("isLoopbackDevice") and d["name"] == self._device_name:
-                        loopback_device = d
-                        break
-
-            if loopback_device is None and hasattr(pa, "get_default_wasapi_loopback"):
-                try:
-                    loopback_device = pa.get_default_wasapi_loopback()
-                except Exception:
-                    loopback_device = None
-
-            if loopback_device is None:
-                wasapi_info = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
-                default_speakers_idx = wasapi_info["defaultOutputDevice"]
-                device_info = pa.get_device_info_by_index(default_speakers_idx)
-                base_name = device_info["name"]
-
-                for i in range(pa.get_device_count()):
-                    d = pa.get_device_info_by_index(i)
-                    if d.get("isLoopbackDevice") and (
-                        d["name"] == base_name or d["name"].startswith(base_name)
-                    ):
-                        loopback_device = d
-                        break
-
-            if loopback_device is None:
-                self.error = "No WASAPI loopback device found"
-                logger.warning("No WASAPI loopback device found (requested=%s)", self._device_name)
+        reconnect_delay = 2.0
+        while self._running:
+            pa = self.get_pa()
+            if pa is None:
+                self.error = "pyaudiowpatch not installed or failed to initialize"
                 self._last_fail_time = time.monotonic()
                 self._running = False
                 return
 
-            self._sample_rate = int(loopback_device["defaultSampleRate"])
-            self._channels = max(1, min(2, int(loopback_device["maxInputChannels"])))
+            try:
+                loopback_device = self._resolve_loopback_device(pa)
+                if loopback_device is None:
+                    self.error = "No WASAPI loopback device found"
+                    logger.warning("No WASAPI loopback device found (requested=%s)", self._device_name)
+                    self._last_fail_time = time.monotonic()
+                    self._sleep_interruptible(reconnect_delay)
+                    reconnect_delay = min(5.0, reconnect_delay * 1.5)
+                    continue
 
-            self._stream = pa.open(
-                format=pyaudio.paFloat32,
-                channels=self._channels,
-                rate=self._sample_rate,
-                input=True,
-                input_device_index=loopback_device["index"],
-                frames_per_buffer=self.CHUNK_SIZE,
-            )
-            self.available = True
-            logger.info(
-                "WASAPI loopback capture started: device='%s', rate=%dHz, channels=%d",
-                loopback_device["name"],
-                self._sample_rate,
-                self._channels,
-            )
+                self._sample_rate = int(loopback_device["defaultSampleRate"])
+                self._channels = max(1, min(2, int(loopback_device["maxInputChannels"])))
 
-            while self._running:
-                try:
-                    raw = self._stream.read(self.CHUNK_SIZE, exception_on_overflow=False)
-                    self._push_pcm(raw)
-                except Exception:
-                    time.sleep(0.01)
+                self._stream = pa.open(
+                    format=pyaudio.paFloat32,
+                    channels=self._channels,
+                    rate=self._sample_rate,
+                    input=True,
+                    input_device_index=loopback_device["index"],
+                    frames_per_buffer=self.CHUNK_SIZE,
+                )
+                self.available = True
+                self.error = ""
+                reconnect_delay = 2.0
+                logger.info(
+                    "WASAPI loopback capture started: device='%s', rate=%dHz, channels=%d",
+                    loopback_device["name"],
+                    self._sample_rate,
+                    self._channels,
+                )
 
-        except Exception as exc:
-            self.error = str(exc)
-            logger.error("Audio capture loop failed: %s", exc)
-            self._last_fail_time = time.monotonic()
-            self._running = False
-        finally:
-            self.available = False
-            self._cleanup()
+                consecutive_errors = 0
+                while self._running:
+                    try:
+                        raw = self._stream.read(self.CHUNK_SIZE, exception_on_overflow=False)
+                        self._push_pcm(raw)
+                        consecutive_errors = 0
+                    except Exception as read_exc:
+                        consecutive_errors += 1
+                        if consecutive_errors >= 8:
+                            logger.warning(
+                                "Audio stream interrupted (%s); reconnecting WASAPI loopback...",
+                                read_exc,
+                            )
+                            break
+                        time.sleep(0.02)
+
+            except Exception as exc:
+                self.error = str(exc)
+                logger.error("Audio capture loop failed: %s", exc)
+                self._last_fail_time = time.monotonic()
+            finally:
+                self.available = False
+                self._cleanup()
+
+            if self._running:
+                self._sleep_interruptible(reconnect_delay)
+                reconnect_delay = min(5.0, reconnect_delay * 1.5)
 
     def _push_pcm(self, raw: bytes):
         if not _HAS_NUMPY:

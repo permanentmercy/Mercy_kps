@@ -267,7 +267,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         print("[1/4] Skipping pre-release checks (--skip-checks)")
 
     print(f"[2/4] Release plan: {current_ver} -> {new_ver} (tag {tag}, date {today})")
-    print("Files to update: pyproject.toml, core/version.py, CHANGELOG.md")
+    print("Files to update: pyproject.toml, core/version.py, CHANGELOG.md, docs/release-banner.png")
     print("--- Release Notes Preview ---")
     print(notes)
     print("-----------------------------")
@@ -282,12 +282,13 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             print("Aborted.")
             return 1
 
-    print("[3/4] Updating version files and CHANGELOG.md...")
+    print("[3/4] Updating version files, CHANGELOG.md, and release banner...")
     write_versions(new_ver)
     CHANGELOG_PATH.write_text(updated_changelog, encoding="utf-8")
+    _run([sys.executable, str(ROOT / "scripts" / "generate_release_banner.py"), "--version", new_ver])
 
     print(f"[4/4] Creating commit and tag {tag}...")
-    _run(["git", "add", "pyproject.toml", "core/version.py", "CHANGELOG.md"])
+    _run(["git", "add", "pyproject.toml", "core/version.py", "CHANGELOG.md", "docs/release-banner.png"])
     _run(["git", "commit", "-m", f"chore(release): release {tag}"])
     tag_message = f"Release {tag}\n\n{notes}"
     _run(["git", "tag", "-a", tag, "-m", tag_message])
@@ -351,6 +352,7 @@ def cmd_package(args: argparse.Namespace) -> int:
         spec_file.unlink()
 
     data_sep = ";" if os.name == "nt" else ":"
+    icon_file = ROOT / "assets" / "icons" / "mercy_kps.ico"
     pyinstaller_cmd = [
         sys.executable,
         "-m",
@@ -358,18 +360,20 @@ def cmd_package(args: argparse.Namespace) -> int:
         "--noconfirm",
         "--clean",
         "--windowed",
-        "--onefile",
+        "--onedir",
         "--name",
         "MercyKPS",
+        *(["--icon", str(icon_file)] if icon_file.exists() else []),
         "--add-data",
         f"assets{data_sep}assets",
         "main.py",
     ]
-    print("Building standalone executable with PyInstaller...")
+    print("Building standalone portable directory with PyInstaller (--onedir)...")
     _run(pyinstaller_cmd)
 
     exe_name = "MercyKPS.exe" if os.name == "nt" else "MercyKPS"
-    exe_path = dist_dir / exe_name
+    bundle_dir = dist_dir / "MercyKPS"
+    exe_path = bundle_dir / exe_name
     if not exe_path.exists():
         raise FileNotFoundError(f"Expected built executable not found: {exe_path}")
 
@@ -384,7 +388,10 @@ def cmd_package(args: argparse.Namespace) -> int:
     notes_out_path.write_text(release_notes_md, encoding="utf-8")
 
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        zf.write(exe_path, arcname=f"MercyKPS/{exe_name}")
+        for item in sorted(bundle_dir.rglob("*")):
+            if item.is_file():
+                rel = item.relative_to(bundle_dir).as_posix()
+                zf.write(item, arcname=f"MercyKPS/{rel}")
         zf.writestr("MercyKPS/RELEASE_NOTES.md", release_notes_md)
         for doc_name in ("README.md", "LICENSE", "CHANGELOG.md"):
             doc_path = ROOT / doc_name
@@ -403,6 +410,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
     verified = verify_sha256sums(Path(args.out_dir))
     for fname, digest in verified:
         print(f"OK  {digest}  {fname}")
+    return 0
+
+
+def cmd_banner(args: argparse.Namespace) -> int:
+    cmd = [sys.executable, str(ROOT / "scripts" / "generate_release_banner.py")]
+    if args.version:
+        cmd.extend(["--version", normalize_version(args.version)])
+    if args.output:
+        cmd.extend(["--output", args.output])
+    _run(cmd)
     return 0
 
 
@@ -435,6 +452,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver = sub.add_parser("verify", help="Verify SHA256SUMS.txt inside an artifact directory")
     p_ver.add_argument("out_dir", help="Directory containing SHA256SUMS.txt and artifacts")
     p_ver.set_defaults(func=cmd_verify)
+
+    p_ban = sub.add_parser("banner", help="Generate dynamic-version Release banner PNG")
+    p_ban.add_argument("version", nargs="?", default="", help="Optional SemVer version (defaults to core/version.py)")
+    p_ban.add_argument("--output", default="", help="Optional output PNG path (defaults to docs/release-banner.png)")
+    p_ban.set_defaults(func=cmd_banner)
 
     return parser
 

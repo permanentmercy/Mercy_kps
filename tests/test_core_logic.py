@@ -120,8 +120,9 @@ class ThemeAndI18nTests(unittest.TestCase):
         self.assertNotIn("{{", qss)
 
     def test_i18n_key_parity_between_languages(self):
-        zh_keys = set(Trans._dict["zh_CN"].keys())
-        en_keys = set(Trans._dict["en_US"].keys())
+        catalogs = Trans.all_catalogs()
+        zh_keys = set(catalogs["zh_CN"].keys())
+        en_keys = set(catalogs["en_US"].keys())
         self.assertEqual(zh_keys, en_keys)
 
 

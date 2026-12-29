@@ -1,9 +1,52 @@
+import datetime as dt
 import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 from core.logger import get_logger
 from core.paths import get_data_path
 
 logger = get_logger("config")
+
+
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    """Write JSON atomically via temp file + fsync + os.replace to prevent corruption."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _backup_corrupt_file(path: Path) -> Path | None:
+    """Preserve a corrupted config file before falling back to defaults."""
+    if not path.exists():
+        return None
+    stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup = path.with_name(f"{path.name}.corrupt.{stamp}")
+    try:
+        shutil.copy2(path, backup)
+        logger.warning("Backed up corrupted config '%s' to '%s'", path.name, backup.name)
+        return backup
+    except Exception as exc:
+        logger.error("Failed to back up corrupted config '%s': %s", path.name, exc)
+        return None
 
 
 class ConfigManager:
@@ -33,6 +76,7 @@ class ConfigManager:
                         cls._config = json.load(f)
                 except Exception as e:
                     logger.error("Failed to load app config: %s", e)
+                    _backup_corrupt_file(cls.PATH)
                     cls._config = cls.default_app_config()
             else:
                 cls._config = cls.default_app_config()
@@ -59,6 +103,7 @@ class ConfigManager:
                         profile_version = profile_data.get("version", 1)
                 except Exception as e:
                     logger.error("Failed to load profile '%s': %s", profile_path.name, e)
+                    _backup_corrupt_file(profile_path)
                     cls._config["keys"] = cls.default_keys()
             else:
                 available_profiles = list(cls.SETTINGS_DIR.glob("*.json"))
@@ -67,8 +112,7 @@ class ConfigManager:
                     cls._config["last_profile"] = "settings/default.json"
                     cls._config["keys"] = cls.default_keys()
                     profile_version = 2
-                    with open(default_profile, "w", encoding="utf-8") as f:
-                        json.dump({"version": 2, "keys": cls._config["keys"]}, f, indent=2, ensure_ascii=False)
+                    _atomic_write_json(default_profile, {"version": 2, "keys": cls._config["keys"]})
                 else:
                     cls._profile_missing_alert = True
                     cls._config["keys"] = []
@@ -115,18 +159,14 @@ class ConfigManager:
         }
 
         try:
-            cls.PATH.parent.mkdir(parents=True, exist_ok=True)
-            with open(cls.PATH, "w", encoding="utf-8") as f:
-                json.dump(app_config, f, indent=2, ensure_ascii=False)
+            _atomic_write_json(cls.PATH, app_config)
         except Exception as e:
             logger.error("Failed to save app config: %s", e)
 
         if save_profile:
             profile_path = cls.resolve_profile_path(app_config.get("last_profile", "settings/default.json"))
             try:
-                profile_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(profile_path, "w", encoding="utf-8") as f:
-                    json.dump(keys_config, f, indent=2, ensure_ascii=False)
+                _atomic_write_json(profile_path, keys_config)
             except Exception as e:
                 logger.error("Failed to save profile config '%s': %s", profile_path.name, e)
 
@@ -167,6 +207,8 @@ class ConfigManager:
             "associated_app_path": "",
             "associated_app_paths": [],
             "autostart_enabled": False,
+            "check_updates_on_startup": True,
+            "ignored_update_version": "",
             "last_profile": "settings/default.json",
         }
 

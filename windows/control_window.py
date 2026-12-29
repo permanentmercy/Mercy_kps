@@ -568,6 +568,8 @@ class ControlWindow(QWidget):
             self.action_show_gui.setText(Trans.t("tray_open_settings", "打开编辑器"))
         if hasattr(self, "action_toggle_overlay") and self.action_toggle_overlay:
             self.action_toggle_overlay.setText(Trans.t("tray_toggle_overlay", "显示 / 隐藏浮窗"))
+        if hasattr(self, "action_check_update") and self.action_check_update:
+            self.action_check_update.setText(Trans.t("tray_check_update", "检查更新"))
         if hasattr(self, "action_exit") and self.action_exit:
             self.action_exit.setText(Trans.t("tray_exit", "退出"))
 

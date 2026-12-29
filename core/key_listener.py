@@ -1,3 +1,4 @@
+import threading
 from pynput import keyboard
 from core.events import events
 
@@ -27,12 +28,14 @@ class KeyListener:
     def __init__(self):
         self.listener = None
         self.is_running = False
-        self.pressed_keys = set()
+        self._lock = threading.Lock()
+        self.pressed_keys: set[str] = set()
 
     def start(self):
         if self.is_running:
             return
-        self.pressed_keys.clear()
+        with self._lock:
+            self.pressed_keys.clear()
         self.listener = keyboard.Listener(
             on_press=self.on_press,
             on_release=self.on_release,
@@ -43,24 +46,35 @@ class KeyListener:
     def stop(self):
         if not self.is_running:
             return
-        self.pressed_keys.clear()
+        self.reset_pressed_keys()
         if self.listener:
             self.listener.stop()
             self.listener = None
         self.is_running = False
 
+    def reset_pressed_keys(self) -> int:
+        """Clear any stuck pressed keys (e.g. after UAC/lockscreen) and emit release."""
+        with self._lock:
+            stuck = list(self.pressed_keys)
+            self.pressed_keys.clear()
+        for key_str in stuck:
+            events.key_released.emit(key_str)
+        return len(stuck)
+
     def on_press(self, key):
         key_str = self._get_key_str(key)
         if key_str:
-            if key_str in self.pressed_keys:
-                return
-            self.pressed_keys.add(key_str)
+            with self._lock:
+                if key_str in self.pressed_keys:
+                    return
+                self.pressed_keys.add(key_str)
             events.key_pressed.emit(key_str)
 
     def on_release(self, key):
         key_str = self._get_key_str(key)
         if key_str:
-            self.pressed_keys.discard(key_str)
+            with self._lock:
+                self.pressed_keys.discard(key_str)
             events.key_released.emit(key_str)
 
     def _get_key_str(self, key):

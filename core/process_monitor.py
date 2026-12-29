@@ -1,7 +1,7 @@
 import os
 from PyQt6.QtCore import QObject, QTimer
 from core.config_manager import ConfigManager
-from core.startup_helper import is_process_running
+from core.startup_helper import get_running_process_names
 from core.events import events
 
 
@@ -29,7 +29,7 @@ class ProcessMonitor(QObject):
         if not paths and cfg.get("associated_app_path"):
             paths = [cfg.get("associated_app_path")]
 
-        self._process_names = [os.path.basename(p) for p in paths if p]
+        self._process_names: set[str] = {os.path.basename(p).lower() for p in paths if p}
         self._enabled = bool(enabled and self._process_names)
 
         if self._enabled:
@@ -54,7 +54,8 @@ class ProcessMonitor(QObject):
                 events.display_visibility_changed.emit(True)
             return
 
-        running = any(is_process_running(name) for name in self._process_names)
+        running_names = get_running_process_names()
+        running = bool(self._process_names & running_names)
         if running:
             if not self.display_win.isVisible():
                 self.display_win.show()

@@ -552,3 +552,25 @@ Toast {
     font-weight: 600;
     font-size: {{font_size_sm}};
 }
+
+QPlainTextEdit {
+    background-color: {{bg_base}};
+    color: {{text_secondary}};
+    border: 1px solid {{border_subtle}};
+    border-radius: {{radius_md}};
+    padding: 8px 10px;
+    selection-background-color: {{accent}};
+    selection-color: {{accent_fg}};
+}
+
+QProgressBar {
+    background-color: {{bg_base}};
+    border: 1px solid {{border_default}};
+    border-radius: {{radius_xs}};
+    min-height: 8px;
+    max-height: 8px;
+}
+QProgressBar::chunk {
+    background-color: {{accent}};
+    border-radius: 3px;
+}

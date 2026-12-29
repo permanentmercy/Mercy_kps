@@ -1,4 +1,5 @@
 import ctypes
+import sys
 from PyQt6.QtWidgets import QWidget
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPainter, QColor, QMouseEvent
@@ -70,7 +71,7 @@ class DisplayWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not getattr(self, "_owner_hwnd_set", False):
+        if sys.platform == "win32" and not getattr(self, "_owner_hwnd_set", False):
             self._owner_hwnd_set = True
             try:
                 hwnd = int(self.winId())
@@ -85,11 +86,11 @@ class DisplayWindow(QWidget):
 
     def closeEvent(self, event):
         self._clear_children()
-        if self._hidden_owner:
+        if sys.platform == "win32" and self._hidden_owner:
             try:
                 ctypes.windll.user32.DestroyWindow(self._hidden_owner)
             except Exception as exc:
-                logger.warning("Failed to attach hidden owner window: %s", exc)
+                logger.warning("Failed to destroy hidden owner window: %s", exc)
             self._hidden_owner = 0
         super().closeEvent(event)
 

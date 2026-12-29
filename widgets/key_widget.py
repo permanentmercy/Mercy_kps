@@ -1,15 +1,14 @@
 import copy
-import math
 import time
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QMouseEvent, QLinearGradient, QFontMetricsF, QPainterPath
-from PyQt6.QtCore import Qt, QRectF, QPointF, QPropertyAnimation, QEasingCurve, pyqtProperty, QTimer
+from PyQt6.QtGui import QPainter, QMouseEvent
+from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty, QTimer
 from core.events import events
 from core.config_manager import ConfigManager
 from core.key_listener import key_code_matches
 from core.spectrum_engine import SpectrumEngine
 from core.i18n import Trans
-from core.theme import Theme
+from widgets.key_renderers import paint_key_frame, paint_key_text, paint_visualizer
 
 
 class KeyWidget(QWidget):
@@ -232,283 +231,87 @@ class KeyWidget(QWidget):
         p.scale(scale, scale)
         p.translate(-w / 2, -h / 2)
 
-        bg_c = list(self.cfg.get("bg_color", [30, 30, 60, 180]))
-        if len(bg_c) == 3:
-            bg_c.append(255)
-        if self.is_pressed and not self.is_preview:
-            bg_c = [min(255, int(c * 1.25)) for c in bg_c[:3]] + [bg_c[3]]
-        p.setBrush(QBrush(QColor(*bg_c)))
+        border_w, _radius = paint_key_frame(
+            p,
+            self.cfg,
+            w,
+            h,
+            is_preview=self.is_preview,
+            is_pressed=self.is_pressed,
+            is_selected=self.is_selected,
+            scale_x=self.scale_x,
+        )
 
-        border_c = list(self.cfg.get("border_color", [255, 255, 255, 255]))
-        if len(border_c) == 3:
-            border_c.append(255)
-        border_w = self.cfg.get("border_width", 2)
-        if self.is_preview and self.is_selected:
-            focus_c = Theme.qcolor("border_focus")
-            border_c = [focus_c.red(), focus_c.green(), focus_c.blue(), focus_c.alpha()]
-            border_w = 3
-
-        radius = self.cfg.get("corner_radius", 10)
-        font_size = self.cfg.get("font_size", 16)
-
-        if self.is_preview:
-            border_w = max(1, int(border_w * self.scale_x)) if (self.is_selected or self.cfg.get("border_width", 2) > 0) else 0
-            radius = max(1, int(radius * self.scale_x))
-            font_size = max(6, int(font_size * self.scale_x))
-
-        if border_w == 0 and not (self.is_preview and self.is_selected):
-            p.setPen(Qt.PenStyle.NoPen)
-        else:
-            p.setPen(QPen(QColor(*border_c), border_w))
-
-        rect = QRectF(max(0.5, border_w / 2), max(0.5, border_w / 2), w - max(1, border_w), h - max(1, border_w))
-        p.drawRoundedRect(rect, radius, radius)
-
-        # Subtle dashed guide for transparent visualizer in preview mode so it's easy to grab
         key_type = self.cfg.get("key_type", "normal")
-        if self.is_preview and key_type == "kps_visualizer" and not self.is_selected and border_c[3] == 0:
-            p.setPen(QPen(Theme.qcolor("accent", 50), 1, Qt.PenStyle.DashLine))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(rect, radius, radius)
-
-        text_c = list(self.cfg.get("text_color", [255, 255, 255, 255]))
-        if len(text_c) == 3:
-            text_c.append(255)
-        p.setPen(QColor(*text_c))
-
-        font = Theme.ui_font(font_size, bold=self.cfg.get("font_bold", True))
-        p.setFont(font)
-
-        global_cfg = ConfigManager.load().get("display_window", {})
-        toy = self.cfg.get("text_offset_y", global_cfg.get("text_offset_y", 0))
-        coy = self.cfg.get("counter_offset_y", global_cfg.get("counter_offset_y", 20))
-        if self.is_preview:
-            toy = int(toy * self.scale_y)
-            coy = int(coy * self.scale_y)
-
         if key_type == "kps_visualizer":
-            self._paint_visualizer(p, w, h, border_w, radius)
+            paint_visualizer(
+                p,
+                self.cfg,
+                w,
+                h,
+                border_w,
+                self._viz_bars,
+                self._viz_peaks,
+                is_preview=self.is_preview,
+                scale_x=self.scale_x,
+                scale_y=self.scale_y,
+            )
             return
 
+        disp_name, val = self._resolve_label_and_value(key_type)
+        global_cfg = ConfigManager.load().get("display_window", {})
+        paint_key_text(
+            p,
+            self.cfg,
+            w,
+            h,
+            disp_name,
+            val,
+            is_preview=self.is_preview,
+            scale_x=self.scale_x,
+            scale_y=self.scale_y,
+            default_toy=global_cfg.get("text_offset_y", 0),
+            default_coy=global_cfg.get("counter_offset_y", 20),
+        )
+
+    def _resolve_label_and_value(self, key_type: str) -> tuple[str, str]:
         if key_type == "normal":
-            disp_name = self.cfg.get("nickname") or self.cfg.get("display_name", "")
-            val = str(self.cfg.get("counter", 0))
-        elif key_type == "kps":
-            disp_name = self.cfg.get("nickname") or self.cfg.get("display_name", "KPS")
+            return (
+                self.cfg.get("nickname") or self.cfg.get("display_name", ""),
+                str(self.cfg.get("counter", 0)),
+            )
+        if key_type == "kps":
             now = time.time()
             self._click_timestamps = [t for t in self._click_timestamps if now - t <= 1.0]
-            val = str(len(self._click_timestamps))
-        elif key_type == "total_clicks":
-            disp_name = self.cfg.get("nickname") or self.cfg.get("display_name", "TOTAL")
-            val = str(
-                sum(
-                    k.get("counter", 0)
-                    for k in ConfigManager.load().get("keys", [])
-                    if k.get("key_type", "normal") == "normal"
-                )
+            return (
+                self.cfg.get("nickname") or self.cfg.get("display_name", "KPS"),
+                str(len(self._click_timestamps)),
             )
-        elif key_type == "active_keys_count":
-            disp_name = self.cfg.get("nickname") or self.cfg.get("display_name", "ACTIVE")
+        if key_type == "total_clicks":
+            total = sum(
+                k.get("counter", 0)
+                for k in ConfigManager.load().get("keys", [])
+                if k.get("key_type", "normal") == "normal"
+            )
+            return (
+                self.cfg.get("nickname") or self.cfg.get("display_name", "TOTAL"),
+                str(total),
+            )
+        if key_type == "active_keys_count":
             parent_win = self.parent()
             if parent_win and hasattr(parent_win, "_key_widgets"):
-                val = str(
-                    sum(
-                        1
-                        for kw in parent_win._key_widgets
-                        if kw.cfg.get("key_type", "normal") == "normal" and getattr(kw, "is_pressed", False)
-                    )
+                active = sum(
+                    1
+                    for kw in parent_win._key_widgets
+                    if kw.cfg.get("key_type", "normal") == "normal" and getattr(kw, "is_pressed", False)
                 )
             else:
-                val = "0"
-        else:
-            disp_name = self.cfg.get("nickname") or self.cfg.get("display_name", "")
-            val = ""
-
-        show_counter = self.cfg.get("show_counter", False)
-        if show_counter or key_type != "normal":
-            p.drawText(QRectF(0, toy, w, h), Qt.AlignmentFlag.AlignCenter, disp_name)
-
-            c_size = self.cfg.get("counter_size", 14)
-            cox = self.cfg.get("counter_offset_x", 0)
-            if self.is_preview:
-                c_size = max(4, int(c_size * self.scale_x))
-                cox = int(cox * self.scale_x)
-
-            font.setPointSize(c_size)
-            if self.cfg.get("counter_autofit", False):
-                margin = int(8 * self.scale_x) if self.is_preview else 8
-                target_w = max(4, w - margin)
-                while c_size > 4:
-                    font.setPointSize(c_size)
-                    if QFontMetricsF(font).horizontalAdvance(val) <= target_w:
-                        break
-                    c_size -= 1
-                font.setPointSize(c_size)
-
-            p.setFont(font)
-            p.drawText(QRectF(cox, coy, w, h), Qt.AlignmentFlag.AlignCenter, val)
-        else:
-            p.drawText(QRectF(0, toy, w, h), Qt.AlignmentFlag.AlignCenter, disp_name)
-
-    def _paint_visualizer(self, p: QPainter, w: float, h: float, border_w: int, _radius: int):
-        n_bars = max(4, int(self.cfg.get("viz_bar_count", 16)))
-        bars = list(self._viz_bars)
-        peaks = list(self._viz_peaks)
-
-        if self.is_preview or not bars or len(bars) != n_bars:
-            # Organic preview waveform
-            bars = [
-                0.22 + 0.62 * math.exp(-((i - n_bars * 0.35) ** 2) / max(1.0, (n_bars * 0.25) ** 2))
-                + 0.16 * abs(math.sin(i * 0.85))
-                for i in range(n_bars)
-            ]
-            bars = [min(0.95, v) for v in bars]
-            peaks = [min(1.0, v + 0.08) for v in bars]
-
-        max_h_pct = max(10, min(100, self.cfg.get("viz_max_height", 80))) / 100.0
-        gap = max(0, int(self.cfg.get("viz_bar_gap", 2)))
-        mirror = bool(self.cfg.get("viz_mirror", False))
-        show_name = bool(self.cfg.get("viz_show_name", True))
-        show_peaks = bool(self.cfg.get("viz_show_peaks", True))
-        style = self.cfg.get("viz_style", "bars")
-
-        c_start = self.cfg.get("viz_color_start", [108, 99, 255, 220])
-        c_end = self.cfg.get("viz_color_end", [255, 80, 120, 220])
-
-        if mirror:
-            # Center-outward bass symmetry (Monstercat / NCS look)
-            bars = bars[::-1] + bars
-            peaks = peaks[::-1] + peaks
-
-        actual_n = len(bars)
-        margin = max(border_w, 2)
-        draw_w = max(2.0, w - margin * 2)
-        draw_h = max(2.0, h - margin * 2)
-
-        def _color_at(t: float) -> tuple[int, int, int, int]:
+                active = 0
             return (
-                int(c_start[0] + (c_end[0] - c_start[0]) * t),
-                int(c_start[1] + (c_end[1] - c_start[1]) * t),
-                int(c_start[2] + (c_end[2] - c_start[2]) * t),
-                int(c_start[3] + (c_end[3] - c_start[3]) * t),
+                self.cfg.get("nickname") or self.cfg.get("display_name", "ACTIVE"),
+                str(active),
             )
-
-        p.save()
-        p.setClipRect(QRectF(margin, margin, draw_w, draw_h))
-
-        if style == "wave":
-            # Smooth cubic Bezier curve area (Monstercat / audioMotion style)
-            pts = []
-            step_x = draw_w / max(1, actual_n - 1)
-            for i, val in enumerate(bars):
-                px = margin + i * step_x
-                py = h - margin - draw_h * max_h_pct * max(0.0, min(1.0, val))
-                pts.append(QPointF(px, py))
-
-            if len(pts) >= 2:
-                stroke_path = QPainterPath(pts[0])
-                for i in range(len(pts) - 1):
-                    mid_x = (pts[i].x() + pts[i + 1].x()) * 0.5
-                    stroke_path.cubicTo(
-                        QPointF(mid_x, pts[i].y()),
-                        QPointF(mid_x, pts[i + 1].y()),
-                        pts[i + 1],
-                    )
-
-                fill_path = QPainterPath(stroke_path)
-                fill_path.lineTo(QPointF(pts[-1].x(), h - margin))
-                fill_path.lineTo(QPointF(pts[0].x(), h - margin))
-                fill_path.closeSubpath()
-
-                # Horizontal gradient for area fill
-                h_grad = QLinearGradient(margin, 0, margin + draw_w, 0)
-                h_grad.setColorAt(0.0, QColor(c_start[0], c_start[1], c_start[2], int(c_start[3] * 0.65)))
-                h_grad.setColorAt(1.0, QColor(c_end[0], c_end[1], c_end[2], int(c_end[3] * 0.65)))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(h_grad))
-                p.drawPath(fill_path)
-
-                # Crisp luminous top stroke
-                stroke_grad = QLinearGradient(margin, 0, margin + draw_w, 0)
-                stroke_grad.setColorAt(0.0, QColor(min(255, c_start[0] + 50), min(255, c_start[1] + 50), min(255, c_start[2] + 50), min(255, c_start[3] + 35)))
-                stroke_grad.setColorAt(1.0, QColor(min(255, c_end[0] + 50), min(255, c_end[1] + 50), min(255, c_end[2] + 50), min(255, c_end[3] + 35)))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(QBrush(stroke_grad), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawPath(stroke_path)
-
-        elif style == "led":
-            # Segmented LED blocks + peak-hold LED
-            total_gap = gap * (actual_n - 1)
-            bar_w = max(1.5, (draw_w - total_gap) / actual_n)
-            seg_h = max(2.5, draw_h / 18.0)
-            seg_gap = max(1.0, seg_h * 0.45)
-            seg_step = seg_h + seg_gap
-            max_segs = max(1, int((draw_h * max_h_pct) // seg_step))
-
-            p.setPen(Qt.PenStyle.NoPen)
-            for i, height_ratio in enumerate(bars):
-                x = margin + i * (bar_w + gap)
-                t = i / max(actual_n - 1, 1)
-                r, g, b, a = _color_at(t)
-                lit = int(round(max(0.0, min(1.0, height_ratio)) * max_segs))
-
-                for s in range(lit):
-                    sy = h - margin - (s + 1) * seg_step + seg_gap
-                    bright = 0.72 + 0.28 * (s / max(1, max_segs - 1))
-                    p.setBrush(QColor(min(255, int(r * bright + 25)), min(255, int(g * bright + 25)), min(255, int(b * bright + 25)), a))
-                    p.drawRoundedRect(QRectF(x, sy, bar_w, seg_h), 1.5, 1.5)
-
-                if show_peaks and i < len(peaks):
-                    pk_seg = int(round(max(0.0, min(1.0, peaks[i])) * max_segs))
-                    if pk_seg > lit and pk_seg > 0:
-                        py = h - margin - pk_seg * seg_step + seg_gap
-                        p.setBrush(QColor(min(255, r + 90), min(255, g + 90), min(255, b + 90), min(255, a + 35)))
-                        p.drawRoundedRect(QRectF(x, py, bar_w, seg_h), 1.5, 1.5)
-
-        else:
-            # Classic Pro Bars with vertical gradient + floating Peak-Hold caps
-            total_gap = gap * (actual_n - 1)
-            bar_w = max(1.5, (draw_w - total_gap) / actual_n)
-            cap_h = max(2.0, min(3.5, draw_h * 0.045))
-            p.setPen(Qt.PenStyle.NoPen)
-
-            for i, height_ratio in enumerate(bars):
-                bar_h = draw_h * max_h_pct * max(0.0, min(1.0, height_ratio))
-                x = margin + i * (bar_w + gap)
-                y = h - margin - bar_h
-
-                t = i / max(actual_n - 1, 1)
-                r, g, b, a = _color_at(t)
-
-                if bar_h > 0.5:
-                    grad = QLinearGradient(x, y, x, y + bar_h)
-                    grad.setColorAt(0.0, QColor(min(255, r + 45), min(255, g + 45), min(255, b + 45), a))
-                    grad.setColorAt(1.0, QColor(max(0, r - 35), max(0, g - 35), max(0, b - 35), max(20, int(a * 0.55))))
-                    p.setBrush(QBrush(grad))
-                    bar_radius = min(bar_w / 2.0, 3.0)
-                    p.drawRoundedRect(QRectF(x, y, bar_w, bar_h), bar_radius, bar_radius)
-
-                if show_peaks and i < len(peaks) and peaks[i] > 0.02:
-                    peak_y = h - margin - draw_h * max_h_pct * max(0.0, min(1.0, peaks[i])) - cap_h
-                    peak_y = max(margin, min(h - margin - cap_h, peak_y))
-                    p.setBrush(QColor(min(255, r + 95), min(255, g + 95), min(255, b + 95), min(255, a + 35)))
-                    p.drawRoundedRect(QRectF(x, peak_y, bar_w, cap_h), min(bar_w / 2.0, 1.5), min(bar_w / 2.0, 1.5))
-
-        p.restore()
-
-        if show_name:
-            disp_name = self.cfg.get("nickname") or self.cfg.get("display_name", "VIZ")
-            text_c = self.cfg.get("text_color", [255, 255, 255, 200])
-            p.setPen(QColor(*text_c))
-            fs = self.cfg.get("font_size", 12)
-            if self.is_preview:
-                fs = max(5, int(fs * self.scale_x))
-            font = Theme.ui_font(fs, bold=self.cfg.get("font_bold", True))
-            p.setFont(font)
-            toy = self.cfg.get("text_offset_y", 0)
-            if self.is_preview:
-                toy = int(toy * self.scale_y)
-            p.drawText(QRectF(0, toy, w, h * 0.4), Qt.AlignmentFlag.AlignCenter, disp_name)
+        return (self.cfg.get("nickname") or self.cfg.get("display_name", ""), "")
 
     # ── Preview Mouse Interaction ───────────────────────────────────────────
 

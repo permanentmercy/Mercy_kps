@@ -9,8 +9,11 @@ from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
 from core.theme import set_style_props
+from core.updater import UpdateCheckWorker, is_newer_version
+from core.version import __version__
 from core.window_utils import clamp_to_screens
 from widgets.frameless_dialog import FramelessDialog
+from widgets.update_dialog import UpdateDialog
 
 
 class SettingsDialog(FramelessDialog):
@@ -18,10 +21,11 @@ class SettingsDialog(FramelessDialog):
         super().__init__(parent, margins=(20, 16, 20, 18), spacing=14, draggable=True)
         self.control_win = control_win
         self.display_win = display_win
+        self._update_worker: UpdateCheckWorker | None = None
 
         self.setWindowTitle(Trans.t("settings", "设置"))
 
-        self.resize(500, 580)
+        self.resize(500, 640)
         if parent:
             center = parent.geometry().center()
             sx, sy = clamp_to_screens(
@@ -43,21 +47,20 @@ class SettingsDialog(FramelessDialog):
         hbox_lang = QHBoxLayout()
         hbox_lang.setSpacing(8)
         self.btn_group_lang = QButtonGroup(self)
+        self._lang_codes = list(Trans.available_languages())
+        current_lang = Trans.get_language()
 
-        self.btn_zh = QPushButton("简体中文")
-        self.btn_zh.setCheckable(True)
-        self.btn_zh.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_group_lang.addButton(self.btn_zh, 0)
-        hbox_lang.addWidget(self.btn_zh)
-
-        self.btn_en = QPushButton("English")
-        self.btn_en.setCheckable(True)
-        self.btn_en.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_group_lang.addButton(self.btn_en, 1)
-        hbox_lang.addWidget(self.btn_en)
+        for idx, code in enumerate(self._lang_codes):
+            meta = Trans.get_locale_meta(code)
+            btn = QPushButton(meta.get("native_name", code))
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            if code == current_lang:
+                btn.setChecked(True)
+            self.btn_group_lang.addButton(btn, idx)
+            hbox_lang.addWidget(btn)
 
         config = ConfigManager.load()
-        (self.btn_zh if Trans.get_language() == "zh_CN" else self.btn_en).setChecked(True)
         self.btn_group_lang.idClicked.connect(self._change_language_btn)
         layout.addLayout(hbox_lang)
 
@@ -126,9 +129,33 @@ class SettingsDialog(FramelessDialog):
         self._populate_app_list()
         layout.addWidget(self.group_associated)
 
+        # 5. Software Updates
+        self.group_updates = QGroupBox()
+        vbox_updates = QVBoxLayout(self.group_updates)
+        vbox_updates.setSpacing(8)
+
+        self.chk_auto_update = QCheckBox()
+        self.chk_auto_update.setChecked(config.get("check_updates_on_startup", True))
+        self.chk_auto_update.stateChanged.connect(self._toggle_auto_update)
+        vbox_updates.addWidget(self.chk_auto_update)
+
+        hbox_update = QHBoxLayout()
+        hbox_update.setSpacing(8)
+        self.lbl_update_status = QLabel(f"v{__version__}")
+        set_style_props(self.lbl_update_status, role="muted")
+        hbox_update.addWidget(self.lbl_update_status)
+        hbox_update.addStretch()
+
+        self.btn_check_update = QPushButton()
+        self.btn_check_update.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check_update.clicked.connect(self._check_for_updates)
+        hbox_update.addWidget(self.btn_check_update)
+        vbox_updates.addLayout(hbox_update)
+        layout.addWidget(self.group_updates)
+
         layout.addStretch()
 
-        self.lbl_power = QLabel("MercyKPS · Monochrome Edition")
+        self.lbl_power = QLabel(f"MercyKPS v{__version__} · Monochrome Edition")
         self.lbl_power.setAlignment(Qt.AlignmentFlag.AlignCenter)
         set_style_props(self.lbl_power, role="subtle")
         layout.addWidget(self.lbl_power)
@@ -156,6 +183,9 @@ class SettingsDialog(FramelessDialog):
         self.chk_associated.setText(Trans.t("enable_associated", "启用关联启动"))
         self.btn_add_app.setText(Trans.t("add_app", "添加应用"))
         self.btn_remove_app.setText(Trans.t("remove_selected", "删除选中"))
+        self.group_updates.setTitle(Trans.t("update_section", "软件更新"))
+        self.chk_auto_update.setText(Trans.t("update_auto_check", "启动时自动检查更新"))
+        self.btn_check_update.setText(Trans.t("update_check_btn", "检查更新"))
         self.btn_close.setText(Trans.t("close", "关闭"))
 
     def _change_monitor(self, idx):
@@ -171,7 +201,9 @@ class SettingsDialog(FramelessDialog):
             events.config_changed.emit(cfg)
 
     def _change_language_btn(self, btn_id):
-        lang = "zh_CN" if btn_id == 0 else "en_US"
+        if not (0 <= btn_id < len(self._lang_codes)):
+            return
+        lang = self._lang_codes[btn_id]
         Trans.set_language(lang)
         cfg = ConfigManager.load()
         cfg["language"] = lang
@@ -241,3 +273,45 @@ class SettingsDialog(FramelessDialog):
             ConfigManager.save(cfg, save_profile=False)
             self._populate_app_list()
             events.associated_startup_changed.emit()
+
+    def _toggle_auto_update(self, state):
+        enabled = state == Qt.CheckState.Checked.value or state == 2
+        cfg = ConfigManager.load()
+        cfg["check_updates_on_startup"] = enabled
+        ConfigManager.save(cfg, save_profile=False)
+
+    def _check_for_updates(self):
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        self.btn_check_update.setEnabled(False)
+        self.lbl_update_status.setText(Trans.t("update_checking", "正在检查更新..."))
+        self._update_worker = UpdateCheckWorker(parent=self)
+        self._update_worker.finished_check.connect(self._on_update_check_finished)
+        self._update_worker.start()
+
+    def _on_update_check_finished(self, release, error: str):
+        self.btn_check_update.setEnabled(True)
+        if error:
+            self.lbl_update_status.setText(Trans.t("update_check_failed", "检查更新失败，请稍后重试"))
+            return
+        if release is None or not is_newer_version(release.version, __version__):
+            self.lbl_update_status.setText(Trans.t("update_up_to_date", "当前已是最新版本"))
+            return
+
+        self.lbl_update_status.setText(f"v{__version__} → v{release.version}")
+        on_exit = getattr(self.control_win, "_request_app_exit", None)
+        dlg = UpdateDialog(release, parent=self, on_apply_exit=on_exit)
+        dlg.exec()
+
+    def _stop_update_worker(self):
+        if self._update_worker is not None and self._update_worker.isRunning():
+            self._update_worker.wait(2000)
+        self._update_worker = None
+
+    def done(self, result):
+        self._stop_update_worker()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._stop_update_worker()
+        super().closeEvent(event)

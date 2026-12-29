@@ -199,10 +199,12 @@ def check_i18n_labels(errors: list[str]) -> None:
     from core.i18n import Trans
 
     paren_re = re.compile(r"[（(][^）)]+[）)]")
-    for lang, mapping in Trans._dict.items():
+    for lang, mapping in Trans.all_catalogs().items():
         for key, text in mapping.items():
             if paren_re.search(text):
-                errors.append(f"core/i18n.py [{lang}.{key}]: parenthetical description '{text}' is forbidden in UI labels")
+                errors.append(
+                    f"assets/locales/{lang}.json [{key}]: parenthetical description '{text}' is forbidden in UI labels"
+                )
 
 
 def check_ui_smoke(errors: list[str]) -> None:

@@ -24,36 +24,38 @@ class PROCESSENTRY32W(ctypes.Structure):
     ]
 
 
-def is_process_running(process_name: str) -> bool:
-    """Check if a process is running by exact executable name (case-insensitive)."""
-    if not process_name:
-        return False
+def get_running_process_names() -> set[str]:
+    """Take a single Windows process snapshot and return all lowercase executable names."""
+    if sys.platform != "win32":
+        return set()
 
     TH32CS_SNAPPROCESS = 0x00000002
     kernel32 = ctypes.windll.kernel32
     hProcessSnap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if hProcessSnap in (-1, 0):
-        return False
+        return set()
 
-    pe32 = PROCESSENTRY32W()
-    pe32.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-    target_name = os.path.basename(process_name).lower()
-
-    if not kernel32.Process32FirstW(hProcessSnap, ctypes.byref(pe32)):
+    names: set[str] = set()
+    try:
+        pe32 = PROCESSENTRY32W()
+        pe32.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(hProcessSnap, ctypes.byref(pe32)):
+            return names
+        while True:
+            names.add(pe32.szExeFile.lower())
+            if not kernel32.Process32NextW(hProcessSnap, ctypes.byref(pe32)):
+                break
+    finally:
         kernel32.CloseHandle(hProcessSnap)
+    return names
+
+
+def is_process_running(process_name: str) -> bool:
+    """Check if a process is running by exact executable name (case-insensitive)."""
+    if not process_name:
         return False
-
-    running = False
-    while True:
-        exe_name = pe32.szExeFile.lower()
-        if exe_name == target_name:
-            running = True
-            break
-        if not kernel32.Process32NextW(hProcessSnap, ctypes.byref(pe32)):
-            break
-
-    kernel32.CloseHandle(hProcessSnap)
-    return running
+    target_name = os.path.basename(process_name).lower()
+    return target_name in get_running_process_names()
 
 
 def set_windows_startup(enabled: bool, silent: bool = False):

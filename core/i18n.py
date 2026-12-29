@@ -1,294 +1,170 @@
+"""
+core/i18n.py
+External JSON locale catalog loader with dynamic discovery, fallback resolution,
+safe placeholder interpolation, and Qt system dialog translation.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from core.logger import get_logger
+from core.paths import get_resource_path
+
+logger = get_logger("i18n")
+
+DEFAULT_LOCALE = "zh_CN"
+FALLBACK_LOCALE = "en_US"
+
+
 class Trans:
-    LANGUAGES = ["zh_CN", "en_US"]
+    LANGUAGES: list[str] = [DEFAULT_LOCALE, FALLBACK_LOCALE]
 
-    _current_lang = "zh_CN"
-
-    _dict = {
-        "zh_CN": {
-            "title": "MercyKPS 编辑器",
-            "general_settings": "常规设置",
-            "settings": "设置",
-            "enable_listener": "启用按键监听",
-            "select_monitor": "选择显示器",
-            "monitor_label": "显示器 {n}",
-            "display_settings": "显示与画布",
-            "show_grid": "在编辑器显示网格",
-            "grid_size": "网格吸附密度",
-            "editor_key_size": "画布缩放基准",
-            "rain_settings": "键雨效果",
-            "enable_rain": "启用键雨",
-            "key_properties": "按键属性",
-            "key_code": "触发键码",
-            "bg_color": "背景颜色",
-            "key_layer": "按键图层",
-            "rain_layer": "键雨图层",
-            "delete_key": "删除按键",
-            "add_key": "添加按键",
-            "canvas_title": "布局画布",
-            "edit_hint": "双击按键编辑属性，框选或 Ctrl+点击多选",
-            "editing_title": "正在编辑: ",
-            "batch_editing_title": "批量编辑 · {n} 个按键",
-            "bind": "绑定",
-            "listening": "请按键...",
-            "edit_key": "编辑此按键",
-            "language": "语言 / Language",
-            "rain_color": "键雨颜色",
-            "apply_profile_menu": "应用此配置",
-            "rename_profile_menu": "重命名",
-            "delete_profile_menu": "删除此配置",
-            "create_profile_menu": "创建新默认模板",
-            "select_color": "选择颜色",
-            "create_profile_item": "＋ 创建新默认模板",
-            "current_profile_tooltip": "当前使用的配置文件",
-            "close": "关闭",
-            "border_color": "边框颜色",
-            "border_width": "边框粗细",
-            "corner_radius": "圆角大小",
-            "text_color": "文字颜色",
-            "text_size": "文字大小",
-            "text_bold": "文字加粗",
-            "text_offset_y": "文字垂直偏移",
-            "free_layout": "无吸附",
-            "show_counter": "显示按压次数",
-            "counter_size": "次数文字大小",
-            "counter_offset_x": "次数水平偏移",
-            "counter_offset_y": "次数垂直偏移",
-            "reset_counter": "计数清零",
-            "counter_reset_done": "已清零按压计数",
-            "format_painter": "格式刷",
-            "format_painter_active": "格式刷已激活：点击或框选目标按键应用样式，按 Esc 取消",
-            "key_spacing": "按键间距微调",
-            "rain_offset_y": "键雨垂直偏移",
-            "rain_thickness": "键雨粗细微调",
-            "display_width": "显示宽度",
-            "display_height": "显示高度",
-            "associated_startup": "关联启动",
-            "enable_associated": "启用关联启动",
-            "select_app_path": "目标应用路径",
-            "browse": "浏览...",
-            "select_exe_title": "选择关联启动程序",
-            "tray_running_title": "MercyKPS 关联启动",
-            "tray_running_desc": "程序已在后台运行以监测关联应用。双击托盘图标可打开设置界面。",
-            "enable_autostart": "开机自启",
-            "select_profile": "配置文件管理",
-            "colors_group": "颜色",
-            "group_basic": "基本信息",
-            "group_shape": "尺寸与圆角",
-            "group_text_counter": "文字与计数",
-            "group_rain_effect": "键雨效果",
-            "group_layers": "图层层级",
-            "simulate_press_effect": "更新时模拟按下效果",
-            "profile_not_found": "未找到上次使用的配置文件，请重新选择",
-            "confirm_delete_profile_title": "删除配置文件",
-            "confirm_delete_profile_msg": "确定要删除配置文件 \"{name}\" 吗？此操作无法撤销。",
-            "cannot_delete_last_profile": "至少需要保留一个配置文件",
-            "bg_color_short": "背景",
-            "rain_color_short": "键雨",
-            "border_color_short": "边框",
-            "text_color_short": "文字",
-            "cancel": "取消",
-            "ok": "确定",
-            "delete": "删除",
-            "color_presets": "快捷预设",
-            "press_scale": "按压缩放",
-            "add_app": "添加应用",
-            "remove_selected": "删除选中",
-            "nickname": "昵称",
-            "rain_speed": "键雨速度",
-            "rain_fade": "上升时渐隐",
-            "counter_autofit": "次数自适应大小",
-            "add_key_prompt": "请按下您想要添加的按键",
-            "add_key_esc_hint": "按 Esc 取消",
-            "add_key_special_prompt": "或选择添加特殊功能组件",
-            "add_key_kps": "每秒点击",
-            "add_key_total": "总点击数",
-            "add_key_active": "当前触发",
-            "add_key_visualizer": "频谱可视化",
-            "group_visualizer": "可视化均衡器",
-            "viz_bar_count": "柱数量",
-            "viz_max_height": "最大高度",
-            "viz_color_start": "低频色",
-            "viz_color_end": "高频色",
-            "viz_bar_gap": "柱间距",
-            "viz_smoothing": "平滑度",
-            "viz_mirror": "镜像对称显示",
-            "viz_show_name": "显示键名文字",
-            "viz_show_peaks": "显示峰值浮标",
-            "viz_monstercat": "Monstercat 丝滑波形",
-            "viz_style": "频谱样式",
-            "viz_style_bars": "经典柱状",
-            "viz_style_wave": "丝滑曲线",
-            "viz_style_led": "分段霓虹",
-            "viz_source": "数据来源",
-            "viz_source_kps": "KPS 点击数据",
-            "viz_source_audio": "系统音频",
-            "old_color": "旧",
-            "new_color": "新",
-            "tray_open_settings": "打开编辑器",
-            "tray_toggle_overlay": "显示 / 隐藏浮窗",
-            "tray_exit": "退出",
-            "overlay_visible": "浮窗已显示",
-            "overlay_hidden": "浮窗已隐藏",
-            "status_selected": "已选中 {n} 项",
-            "status_keys_total": "共 {n} 个按键",
-            "status_shortcuts": "双击编辑 · 方向键微调 · Ctrl+Z 撤销 · Ctrl+C/V 复制粘贴 · Del 删除",
-            "undo_done": "已撤销",
-            "redo_done": "已重做",
-        },
-        "en_US": {
-            "title": "MercyKPS Editor",
-            "general_settings": "General",
-            "settings": "Settings",
-            "enable_listener": "Enable Keyboard Listener",
-            "select_monitor": "Select Monitor",
-            "monitor_label": "Monitor {n}",
-            "display_settings": "Display & Canvas",
-            "show_grid": "Show Grid in Editor",
-            "grid_size": "Grid Snap Density",
-            "editor_key_size": "Canvas Scale Base",
-            "rain_settings": "Key Rain Effect",
-            "enable_rain": "Enable Rain Effect",
-            "key_properties": "Key Properties",
-            "key_code": "Key Code",
-            "bg_color": "Background Color",
-            "key_layer": "Key Layer",
-            "rain_layer": "Rain Layer",
-            "delete_key": "Delete Key",
-            "add_key": "Add Key",
-            "canvas_title": "Layout Canvas",
-            "edit_hint": "Double-click to edit, drag or Ctrl+Click to multi-select",
-            "editing_title": "Editing: ",
-            "batch_editing_title": "Batch Edit · {n} keys",
-            "bind": "Bind",
-            "listening": "Press key...",
-            "edit_key": "Edit Key",
-            "language": "Language / 语言",
-            "rain_color": "Rain Color",
-            "apply_profile_menu": "Apply Profile",
-            "rename_profile_menu": "Rename",
-            "delete_profile_menu": "Delete Profile",
-            "create_profile_menu": "Create Default Profile",
-            "select_color": "Select Color",
-            "create_profile_item": "＋ Create New Default Profile",
-            "current_profile_tooltip": "Current Active Profile",
-            "close": "Close",
-            "border_color": "Border Color",
-            "border_width": "Border Width",
-            "corner_radius": "Corner Radius",
-            "text_color": "Text Color",
-            "text_size": "Text Size",
-            "text_bold": "Bold Text",
-            "text_offset_y": "Text Offset Y",
-            "free_layout": "Free",
-            "show_counter": "Show Press Counter",
-            "counter_size": "Counter Size",
-            "counter_offset_x": "Counter Offset X",
-            "counter_offset_y": "Counter Offset Y",
-            "reset_counter": "Reset Counter",
-            "counter_reset_done": "Press counter reset",
-            "format_painter": "Format Painter",
-            "format_painter_active": "Format Painter active: click or drag-select keys to apply, Esc to cancel",
-            "key_spacing": "Key Spacing",
-            "rain_offset_y": "Rain Offset Y",
-            "rain_thickness": "Rain Thickness",
-            "display_width": "Display Width",
-            "display_height": "Display Height",
-            "associated_startup": "Associated Startup",
-            "enable_associated": "Enable Associated Startup",
-            "select_app_path": "Target App Path",
-            "browse": "Browse...",
-            "select_exe_title": "Select Associated Application",
-            "tray_running_title": "MercyKPS Associated Startup",
-            "tray_running_desc": "KPS is running silently in the background. Double click the tray icon to open settings.",
-            "enable_autostart": "Start on Boot",
-            "select_profile": "Profiles",
-            "colors_group": "Colors",
-            "group_basic": "Basic",
-            "group_shape": "Size & Shape",
-            "group_text_counter": "Text & Counter",
-            "group_rain_effect": "Rain Effect",
-            "group_layers": "Layers",
-            "simulate_press_effect": "Simulate Press on Update",
-            "profile_not_found": "Last profile not found, please select one",
-            "confirm_delete_profile_title": "Delete Profile",
-            "confirm_delete_profile_msg": "Are you sure you want to delete profile \"{name}\"? This cannot be undone.",
-            "cannot_delete_last_profile": "At least one profile must remain",
-            "bg_color_short": "BG",
-            "rain_color_short": "Rain",
-            "border_color_short": "Border",
-            "text_color_short": "Text",
-            "cancel": "Cancel",
-            "ok": "OK",
-            "delete": "Delete",
-            "color_presets": "Presets",
-            "press_scale": "Press Scale",
-            "add_app": "Add App",
-            "remove_selected": "Remove",
-            "nickname": "Nickname",
-            "rain_speed": "Rain Speed",
-            "rain_fade": "Fade Out on Rise",
-            "counter_autofit": "Adaptive Counter Size",
-            "add_key_prompt": "Press any key to add",
-            "add_key_esc_hint": "Press Esc to cancel",
-            "add_key_special_prompt": "Or add a special widget",
-            "add_key_kps": "KPS",
-            "add_key_total": "Total Clicks",
-            "add_key_active": "Active Keys",
-            "add_key_visualizer": "Audio Visualizer",
-            "group_visualizer": "Visualizer EQ",
-            "viz_bar_count": "Bar Count",
-            "viz_max_height": "Max Height",
-            "viz_color_start": "Low Freq",
-            "viz_color_end": "High Freq",
-            "viz_bar_gap": "Bar Gap",
-            "viz_smoothing": "Smoothing",
-            "viz_mirror": "Mirror Display",
-            "viz_show_name": "Show Key Name",
-            "viz_show_peaks": "Peak Hold Caps",
-            "viz_monstercat": "Monstercat Smoothing",
-            "viz_style": "Style",
-            "viz_style_bars": "Classic Bars",
-            "viz_style_wave": "Smooth Wave",
-            "viz_style_led": "Segmented LED",
-            "viz_source": "Data Source",
-            "viz_source_kps": "KPS Clicks",
-            "viz_source_audio": "System Audio",
-            "old_color": "Old",
-            "new_color": "New",
-            "tray_open_settings": "Open Editor",
-            "tray_toggle_overlay": "Show / Hide Overlay",
-            "tray_exit": "Exit",
-            "overlay_visible": "Overlay On",
-            "overlay_hidden": "Overlay Off",
-            "status_selected": "{n} selected",
-            "status_keys_total": "{n} keys",
-            "status_shortcuts": "Double-click edit · Arrows nudge · Ctrl+Z undo · Ctrl+C/V copy/paste · Del remove",
-            "undo_done": "Undone",
-            "redo_done": "Redone",
-        },
-    }
+    _current_lang: str = DEFAULT_LOCALE
+    _loaded: bool = False
+    _catalogs: dict[str, dict[str, str]] = {}
+    _meta: dict[str, dict[str, Any]] = {}
+    _qt_translator: Any = None
 
     @classmethod
-    def set_language(cls, lang):
-        if lang in cls.LANGUAGES:
-            cls._current_lang = lang
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6.QtCore import QTranslator, QLibraryInfo
-
-            app = QApplication.instance()
-            if app:
-                if hasattr(cls, "_qt_translator"):
-                    app.removeTranslator(cls._qt_translator)
-                if lang == "zh_CN":
-                    cls._qt_translator = QTranslator()
-                    qt_translations_path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-                    if cls._qt_translator.load("qtbase_zh_CN", qt_translations_path):
-                        app.installTranslator(cls._qt_translator)
+    def _locales_dir(cls) -> Path:
+        return get_resource_path("assets/locales")
 
     @classmethod
-    def get_language(cls):
+    def reload(cls, locales_dir: Path | None = None) -> None:
+        """Scan and load all JSON locale catalogs from assets/locales/."""
+        base_dir = locales_dir or cls._locales_dir()
+        catalogs: dict[str, dict[str, str]] = {}
+        meta_map: dict[str, dict[str, Any]] = {}
+
+        if base_dir.exists() and base_dir.is_dir():
+            for path in sorted(base_dir.glob("*.json")):
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    logger.error("Failed to load locale file '%s': %s", path.name, exc)
+                    continue
+
+                if not isinstance(raw, dict):
+                    continue
+
+                meta = raw.get("_meta") if isinstance(raw.get("_meta"), dict) else {}
+                messages = raw.get("messages") if isinstance(raw.get("messages"), dict) else raw
+                code = str(meta.get("code") or path.stem).strip()
+                if not code:
+                    continue
+
+                catalogs[code] = {
+                    str(k): str(v)
+                    for k, v in messages.items()
+                    if not str(k).startswith("_")
+                }
+                meta_map[code] = {
+                    "code": code,
+                    "name": str(meta.get("name") or code),
+                    "native_name": str(meta.get("native_name") or code),
+                    "qt_translator": str(meta.get("qt_translator") or ""),
+                    "fallback": str(meta.get("fallback") or FALLBACK_LOCALE),
+                    "order": int(meta.get("order", 100)),
+                }
+
+        ordered_codes = sorted(
+            catalogs.keys(),
+            key=lambda code: (meta_map[code]["order"], code),
+        )
+        cls._catalogs = catalogs
+        cls._meta = meta_map
+        cls.LANGUAGES = ordered_codes or [DEFAULT_LOCALE, FALLBACK_LOCALE]
+        cls._loaded = True
+
+        if cls._current_lang not in cls._catalogs and cls.LANGUAGES:
+            cls._current_lang = cls.LANGUAGES[0]
+
+    @classmethod
+    def _ensure_loaded(cls) -> None:
+        if not cls._loaded:
+            cls.reload()
+
+    @classmethod
+    def available_languages(cls) -> list[str]:
+        cls._ensure_loaded()
+        return list(cls.LANGUAGES)
+
+    @classmethod
+    def all_catalogs(cls) -> dict[str, dict[str, str]]:
+        cls._ensure_loaded()
+        return {code: dict(msgs) for code, msgs in cls._catalogs.items()}
+
+    @classmethod
+    def get_locale_meta(cls, lang: str | None = None) -> dict[str, Any]:
+        cls._ensure_loaded()
+        code = lang or cls._current_lang
+        return dict(cls._meta.get(code, {"code": code, "name": code, "native_name": code}))
+
+    @classmethod
+    def set_language(cls, lang: str) -> None:
+        cls._ensure_loaded()
+        if lang not in cls._catalogs:
+            logger.warning("Unknown locale '%s', keeping '%s'", lang, cls._current_lang)
+            return
+
+        cls._current_lang = lang
+        from PyQt6.QtCore import QLibraryInfo, QTranslator
+        from PyQt6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            return
+
+        if cls._qt_translator is not None:
+            app.removeTranslator(cls._qt_translator)
+            cls._qt_translator = None
+
+        qt_qm = cls._meta.get(lang, {}).get("qt_translator", "")
+        if qt_qm:
+            translator = QTranslator()
+            qt_translations_path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+            if translator.load(qt_qm, qt_translations_path):
+                app.installTranslator(translator)
+                cls._qt_translator = translator
+
+    @classmethod
+    def get_language(cls) -> str:
+        cls._ensure_loaded()
         return cls._current_lang
 
     @classmethod
-    def t(cls, key, default=""):
-        return cls._dict[cls._current_lang].get(key, default or key)
+    def _resolve_chain(cls, lang: str) -> list[str]:
+        chain: list[str] = []
+        seen: set[str] = set()
+        cursor: str | None = lang
+        while cursor and cursor not in seen:
+            seen.add(cursor)
+            chain.append(cursor)
+            cursor = cls._meta.get(cursor, {}).get("fallback") or None
+        for extra in (FALLBACK_LOCALE, DEFAULT_LOCALE):
+            if extra not in seen:
+                chain.append(extra)
+                seen.add(extra)
+        return chain
+
+    @classmethod
+    def t(cls, key: str, default: str = "", **kwargs: Any) -> str:
+        cls._ensure_loaded()
+        template: str | None = None
+        for code in cls._resolve_chain(cls._current_lang):
+            catalog = cls._catalogs.get(code)
+            if catalog and key in catalog:
+                template = catalog[key]
+                break
+
+        if template is None:
+            template = default or key
+
+        if kwargs:
+            try:
+                return template.format(**kwargs)
+            except Exception as exc:
+                logger.warning("Failed to format i18n key '%s': %s", key, exc)
+        return template
