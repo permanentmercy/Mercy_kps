@@ -84,10 +84,10 @@ class AddKeyDialog(FramelessDialog):
         self.lbl_prompt.setText(Trans.t("add_key_prompt", "请按下您想要添加的按键"))
         self.lbl_esc.setText(Trans.t("add_key_esc_hint", "按 Esc 取消"))
         self.lbl_special_prompt.setText(Trans.t("add_key_special_prompt", "或选择添加特殊功能组件"))
-        self.btn_kps.setText(Trans.t("add_key_kps", "每秒点击 (KPS)"))
-        self.btn_total.setText(Trans.t("add_key_total", "总点击数 (Total)"))
-        self.btn_active.setText(Trans.t("add_key_active", "当前触发 (Active)"))
-        self.btn_visualizer.setText(Trans.t("add_key_visualizer", "频谱可视化 (Visualizer)"))
+        self.btn_kps.setText(Trans.t("add_key_kps", "每秒点击"))
+        self.btn_total.setText(Trans.t("add_key_total", "总点击数"))
+        self.btn_active.setText(Trans.t("add_key_active", "当前触发"))
+        self.btn_visualizer.setText(Trans.t("add_key_visualizer", "频谱可视化"))
 
     def showEvent(self, event):
         super().showEvent(event)

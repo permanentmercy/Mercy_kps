@@ -446,7 +446,7 @@ class DraggablePropertyPanel(QFrame):
 
         # Header title
         if is_batch:
-            self.lbl_editing.setText(Trans.t("batch_editing_title", "批量编辑 ({n} 个按键)").format(n=len(targets)))
+            self.lbl_editing.setText(Trans.t("batch_editing_title", "批量编辑 · {n} 个按键").format(n=len(targets)))
         else:
             name = primary.get("nickname") or primary.get("display_name", "Key")
             self.lbl_editing.setText(f"{Trans.t('editing_title', '正在编辑: ')}{name}")
@@ -542,7 +542,7 @@ class DraggablePropertyPanel(QFrame):
                 if idx >= 1:
                     self.combo_viz_source.setCurrentIndex(idx)
                 else:
-                    self.combo_viz_source.addItem(f"{dev_name} (Offline)", dev_name)
+                    self.combo_viz_source.addItem(f"{dev_name} · Offline", dev_name)
                     self.combo_viz_source.setCurrentIndex(self.combo_viz_source.count() - 1)
             self.combo_viz_source.blockSignals(False)
 
@@ -693,9 +693,9 @@ class DraggablePropertyPanel(QFrame):
 
         self.lbl_viz_source.setText(Trans.t("viz_source", "数据来源"))
         self.lbl_viz_style.setText(Trans.t("viz_style", "频谱样式"))
-        self.combo_viz_style.setItemText(0, Trans.t("viz_style_bars", "经典柱状 (Bars)"))
-        self.combo_viz_style.setItemText(1, Trans.t("viz_style_wave", "丝滑曲线 (Wave)"))
-        self.combo_viz_style.setItemText(2, Trans.t("viz_style_led", "分段霓虹 (LED)"))
+        self.combo_viz_style.setItemText(0, Trans.t("viz_style_bars", "经典柱状"))
+        self.combo_viz_style.setItemText(1, Trans.t("viz_style_wave", "丝滑曲线"))
+        self.combo_viz_style.setItemText(2, Trans.t("viz_style_led", "分段霓虹"))
         self.lbl_viz_color_start.setText(Trans.t("viz_color_start", "低频色"))
         self.lbl_viz_color_end.setText(Trans.t("viz_color_end", "高频色"))
         self.lbl_viz_bar_count.setText(Trans.t("viz_bar_count", "柱数量"))
@@ -703,7 +703,7 @@ class DraggablePropertyPanel(QFrame):
         self.lbl_viz_bar_gap.setText(Trans.t("viz_bar_gap", "柱间距"))
         self.lbl_viz_smoothing.setText(Trans.t("viz_smoothing", "平滑度"))
         self.chk_viz_mirror.setText(Trans.t("viz_mirror", "镜像对称显示"))
-        self.chk_viz_show_peaks.setText(Trans.t("viz_show_peaks", "显示峰值浮标 (Peak Hold)"))
+        self.chk_viz_show_peaks.setText(Trans.t("viz_show_peaks", "显示峰值浮标"))
         self.chk_viz_monstercat.setText(Trans.t("viz_monstercat", "Monstercat 丝滑波形"))
         self.chk_viz_show_name.setText(Trans.t("viz_show_name", "显示键名文字"))
         if self.combo_viz_source.count() > 0:

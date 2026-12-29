@@ -64,7 +64,6 @@ class Theme:
         "font_size_sm": "12px",
         "font_size_xs": "11px",
         "font_size_title": "15px",
-        "font_size_icon": "16px",
 
         # Radii
         "radius_xs": "5px",

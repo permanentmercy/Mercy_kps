@@ -230,18 +230,25 @@ QPushButton[variant="pill"]:checked:pressed {
     color: {{accent_fg}};
 }
 
-QPushButton[variant="icon-close"] {
+QPushButton[variant="icon-close"],
+QPushButton#btn_close {
+    background-image: url("assets/images/close.svg");
+    background-position: center;
+    background-repeat: no-repeat;
     background-color: transparent;
     border: none;
-    border-radius: {{radius_sm}};
-    color: {{text_dim}};
-    font-size: {{font_size_icon}};
-    font-weight: 600;
     padding: 0;
 }
-QPushButton[variant="icon-close"]:hover {
-    background-color: {{bg_hover}};
-    color: {{text_primary}};
+QPushButton[variant="icon-close"] {
+    border-radius: {{radius_sm}};
+}
+QPushButton[variant="icon-close"]:hover,
+QPushButton#btn_close:hover {
+    background-color: {{close_hover}};
+}
+QPushButton[variant="icon-close"]:pressed,
+QPushButton#btn_close:pressed {
+    background-color: {{close_pressed}};
 }
 
 QPushButton[variant="color-swatch"] {
@@ -494,17 +501,6 @@ QPushButton#btn_max[state="maximized"] {
     background-image: url("assets/images/restore.svg");
     background-position: center;
     background-repeat: no-repeat;
-}
-QPushButton#btn_close {
-    background-image: url("assets/images/close.svg");
-    background-position: center;
-    background-repeat: no-repeat;
-}
-QPushButton#btn_close:hover {
-    background-color: {{close_hover}};
-}
-QPushButton#btn_close:pressed {
-    background-color: {{close_pressed}};
 }
 
 /* ── 7. Floating Property Inspector ───────────────────────────────────── */

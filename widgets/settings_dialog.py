@@ -153,7 +153,7 @@ class SettingsDialog(FramelessDialog):
             btn.setText(Trans.t("monitor_label", "Monitor {n}").format(n=i + 1))
         self.chk_autostart.setText(Trans.t("enable_autostart", "开机自启"))
         self.group_associated.setTitle(Trans.t("associated_startup", "关联启动"))
-        self.chk_associated.setText(Trans.t("enable_associated", "启用关联启动（即时生效）"))
+        self.chk_associated.setText(Trans.t("enable_associated", "启用关联启动"))
         self.btn_add_app.setText(Trans.t("add_app", "添加应用"))
         self.btn_remove_app.setText(Trans.t("remove_selected", "删除选中"))
         self.btn_close.setText(Trans.t("close", "关闭"))

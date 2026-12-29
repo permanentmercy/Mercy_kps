@@ -24,10 +24,10 @@ def draw_checkerboard(painter: QPainter, rect: QRect, cell: int = 6) -> None:
 
 
 def create_close_button(on_click=None, focusable: bool = True, parent=None) -> QPushButton:
-    """Create the unified 26x26 icon-close button used across dialogs and floating panels."""
-    btn = QPushButton("×", parent)
+    """Create the unified close button reusing the shared close.svg icon and close hover style."""
+    btn = QPushButton("", parent)
     set_style_props(btn, variant="icon-close")
-    btn.setFixedSize(26, 26)
+    btn.setFixedSize(28, 28)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     if not focusable:
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
