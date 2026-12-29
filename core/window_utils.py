@@ -1,7 +1,10 @@
 import sys
 from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QGuiApplication
+from core.logger import get_logger
 from core.theme import Theme
+
+logger = get_logger("window")
 
 
 def clamp_to_screens(x: int, y: int, w: int, h: int) -> tuple[int, int]:
@@ -34,7 +37,7 @@ def enable_win32_taskbar_minimize(widget) -> None:
         style |= WS_MINIMIZEBOX | WS_SYSMENU
         user32.SetWindowLongW(hwnd, GWL_STYLE, style)
     except Exception as e:
-        print(f"Failed to enable taskbar minimize: {e}")
+        logger.warning("Failed to enable taskbar minimize: %s", e)
 
 
 def enable_win32_dwm_rounded_corners(widget) -> None:

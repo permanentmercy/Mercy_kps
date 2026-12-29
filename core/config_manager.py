@@ -1,6 +1,9 @@
 import json
 from pathlib import Path
+from core.logger import get_logger
 from core.paths import get_data_path
+
+logger = get_logger("config")
 
 
 class ConfigManager:
@@ -29,7 +32,7 @@ class ConfigManager:
                     with open(cls.PATH, "r", encoding="utf-8") as f:
                         cls._config = json.load(f)
                 except Exception as e:
-                    print(f"Failed to load config: {e}")
+                    logger.error("Failed to load app config: %s", e)
                     cls._config = cls.default_app_config()
             else:
                 cls._config = cls.default_app_config()
@@ -55,7 +58,7 @@ class ConfigManager:
                         cls._config["keys"] = profile_data.get("keys", [])
                         profile_version = profile_data.get("version", 1)
                 except Exception as e:
-                    print(f"Failed to load profile {profile_path}: {e}")
+                    logger.error("Failed to load profile '%s': %s", profile_path.name, e)
                     cls._config["keys"] = cls.default_keys()
             else:
                 available_profiles = list(cls.SETTINGS_DIR.glob("*.json"))
@@ -116,7 +119,7 @@ class ConfigManager:
             with open(cls.PATH, "w", encoding="utf-8") as f:
                 json.dump(app_config, f, indent=2, ensure_ascii=False)
         except Exception as e:
-            print(f"Failed to save app config: {e}")
+            logger.error("Failed to save app config: %s", e)
 
         if save_profile:
             profile_path = cls.resolve_profile_path(app_config.get("last_profile", "settings/default.json"))
@@ -125,7 +128,7 @@ class ConfigManager:
                 with open(profile_path, "w", encoding="utf-8") as f:
                     json.dump(keys_config, f, indent=2, ensure_ascii=False)
             except Exception as e:
-                print(f"Failed to save profile config: {e}")
+                logger.error("Failed to save profile config '%s': %s", profile_path.name, e)
 
     @classmethod
     def get_current_profile_name(cls) -> str:

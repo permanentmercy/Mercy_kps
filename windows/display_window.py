@@ -4,7 +4,10 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPainter, QColor, QMouseEvent
 from core.config_manager import ConfigManager
 from core.coordinate_utils import get_display_window_mapped_size, key_display_rect
+from core.logger import get_logger
 from core.window_utils import clamp_to_screens
+
+logger = get_logger("display_window")
 from core.events import events
 from widgets.key_widget import KeyWidget
 from widgets.rain_overlay import RainOverlay
@@ -77,16 +80,16 @@ class DisplayWindow(QWidget):
                     ctypes.windll.user32.SetWindowLongPtrW(hwnd, _GWL_HWNDPARENT, owner)
                     ex = ctypes.windll.user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
                     ctypes.windll.user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, ex | _WS_EX_NOACTIVATE)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to attach hidden owner window: %s", exc)
 
     def closeEvent(self, event):
         self._clear_children()
         if self._hidden_owner:
             try:
                 ctypes.windll.user32.DestroyWindow(self._hidden_owner)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to attach hidden owner window: %s", exc)
             self._hidden_owner = 0
         super().closeEvent(event)
 

@@ -7,6 +7,9 @@ WASAPI silence-timeout detection so spectrum bars fall cleanly when audio stops.
 """
 import threading
 import time
+from core.logger import get_logger
+
+logger = get_logger("audio")
 
 try:
     import numpy as np
@@ -46,8 +49,8 @@ class AudioCapture:
             if cls._global_pa is None and _HAS_PYAUDIO:
                 try:
                     cls._global_pa = pyaudio.PyAudio()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.error("Failed to initialize PyAudio: %s", exc)
             return cls._global_pa
 
     @classmethod
@@ -57,8 +60,8 @@ class AudioCapture:
             if cls._global_pa is not None:
                 try:
                     cls._global_pa.terminate()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Failed to terminate PyAudio cleanly: %s", exc)
                 cls._global_pa = None
 
     def __init__(self):
@@ -90,8 +93,8 @@ class AudioCapture:
                 d = pa.get_device_info_by_index(i)
                 if d.get("isLoopbackDevice"):
                     devices.append({"index": i, "name": d["name"]})
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to enumerate WASAPI loopback devices: %s", exc)
         return devices
 
     def start(self, device_name=None, force_retry: bool = False):
@@ -174,6 +177,7 @@ class AudioCapture:
 
             if loopback_device is None:
                 self.error = "No WASAPI loopback device found"
+                logger.warning("No WASAPI loopback device found (requested=%s)", self._device_name)
                 self._last_fail_time = time.monotonic()
                 self._running = False
                 return
@@ -190,6 +194,12 @@ class AudioCapture:
                 frames_per_buffer=self.CHUNK_SIZE,
             )
             self.available = True
+            logger.info(
+                "WASAPI loopback capture started: device='%s', rate=%dHz, channels=%d",
+                loopback_device["name"],
+                self._sample_rate,
+                self._channels,
+            )
 
             while self._running:
                 try:
@@ -200,6 +210,7 @@ class AudioCapture:
 
         except Exception as exc:
             self.error = str(exc)
+            logger.error("Audio capture loop failed: %s", exc)
             self._last_fail_time = time.monotonic()
             self._running = False
         finally:

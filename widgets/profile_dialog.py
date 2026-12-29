@@ -10,10 +10,13 @@ from PyQt6.QtGui import QFont, QGuiApplication
 from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
+from core.logger import get_logger
 from core.theme import Theme, set_style_props
 from core.window_utils import clamp_to_screens, hit_resize_edges, cursor_for_resize_edges
 from widgets.frameless_dialog import FramelessDialog
 from widgets.toast import Toast
+
+logger = get_logger("profile_dialog")
 
 
 class _ConfirmDialog(FramelessDialog):
@@ -244,7 +247,7 @@ class ProfileSelectionDialog(FramelessDialog):
         try:
             os.remove(target_path)
         except Exception as e:
-            print(f"Error deleting profile: {e}")
+            logger.error("Error deleting profile '%s': %s", target_path.name, e)
             return
 
         if was_current:
@@ -334,7 +337,7 @@ class ProfileSelectionDialog(FramelessDialog):
             self._refresh_list()
             self.list_widget.blockSignals(False)
         except Exception as e:
-            print(f"Failed to rename: {e}")
+            logger.error("Failed to rename profile '%s': %s", old_path.name, e)
 
     def _create_new_profile(self):
         counter = 1

@@ -86,6 +86,9 @@ setting.json
 settings/
 public/
 AGENTS.md
+release-packages/
+.local/
+logs/
 crash.txt
 crash_log.txt
 config.json

@@ -2,6 +2,9 @@ import os
 import sys
 import ctypes
 from ctypes import wintypes
+from core.logger import get_logger
+
+logger = get_logger("startup")
 
 MAX_PATH = 260
 
@@ -80,5 +83,6 @@ def set_windows_startup(enabled: bool, silent: bool = False):
             except FileNotFoundError:
                 pass
         winreg.CloseKey(key)
+        logger.info("Updated Windows startup registry (enabled=%s, silent=%s)", enabled, silent)
     except Exception as e:
-        print(f"Failed to set startup registry: {e}")
+        logger.error("Failed to set startup registry: %s", e)

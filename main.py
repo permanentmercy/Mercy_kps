@@ -1,11 +1,18 @@
 import os
 import sys
-import traceback
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QFont, QGuiApplication
+from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QGuiApplication
 
-from core.paths import get_app_dir, get_data_path
+from core.paths import get_app_dir
+from core.version import __version__
+from core.logger import (
+    setup_logging,
+    install_exception_hooks,
+    install_qt_message_handler,
+    write_crash_report,
+    get_logger,
+)
 from core.theme import Theme
 from core.config_manager import ConfigManager
 from core.key_listener import KeyListener
@@ -38,29 +45,25 @@ def main():
     # Ensure working directory is always the app root (fixes Windows autostart CWD issues)
     os.chdir(get_app_dir())
 
-    def excepthook(exc_type, exc_value, exc_tb):
-        try:
-            with open(get_data_path("crash.txt"), "w", encoding="utf-8") as f:
-                traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
-        except Exception:
-            pass
-        sys.__excepthook__(exc_type, exc_value, exc_tb)
-
-    sys.excepthook = excepthook
+    log_file = setup_logging()
+    install_exception_hooks()
+    logger = get_logger("app")
+    logger.info("Starting MercyKPS v%s (Python %s, log=%s)", __version__, sys.version.split()[0], log_file.name)
 
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
 
     app = QApplication(sys.argv)
+    install_qt_message_handler()
     app.setQuitOnLastWindowClosed(False)
 
     if sys.platform == "win32":
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("mercy.kps_plus.editor.v1")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to set AppUserModelID: %s", exc)
 
     app.setWindowIcon(_build_app_icon())
     Theme.apply(app)
@@ -95,6 +98,7 @@ def main():
     action_exit = tray_menu.addAction(Trans.t("tray_exit", "退出"))
 
     def on_exit():
+        logger.info("Shutting down MercyKPS")
         control_win._force_close = True
         display_win.close()
         control_win.close()
@@ -103,8 +107,8 @@ def main():
             if AudioCapture._instance is not None:
                 AudioCapture._instance.stop()
             AudioCapture.terminate_global_pa()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Error while stopping audio capture on exit: %s", exc)
         app.quit()
 
     action_exit.triggered.connect(on_exit)
@@ -142,11 +146,11 @@ def main():
         exit_code = app.exec()
         listener.stop()
         ConfigManager.save()
+        logger.info("MercyKPS exited cleanly (code=%s)", exit_code)
         sys.exit(exit_code)
-    except Exception as e:
-        with open(get_data_path("crash.txt"), "w", encoding="utf-8") as f:
-            traceback.print_exc(file=f)
-        raise e
+    except Exception as exc:
+        write_crash_report(type(exc), exc, exc.__traceback__)
+        raise
 
 
 if __name__ == "__main__":

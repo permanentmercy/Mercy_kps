@@ -27,8 +27,9 @@
 1. **组件优先复用**：
    - 新增或修改界面前，先检查能否复用或抽取共享原语（`widgets/ui_kit.py`、`widgets/frameless_dialog.py`）；共同行为与外观由共享组件维护，场景差异通过少量明确参数表达。
    - 所有无边框弹窗必须继承 `FramelessDialog` 并使用 `add_dialog_header(...)`，禁止重复编写 `FramelessWindowHint` + `dialogBg` + 标题栏关闭按钮样板。
-   - 所有滑块行复用 `create_slider_row(...)`，所有透明棋盘格复用 `draw_checkerboard(...)`，所有 26×26 关闭按钮复用 `create_close_button(...)`。
+   - 所有滑块行复用 `create_slider_row(...)`，所有透明棋盘格复用 `draw_checkerboard(...)`，所有弹窗/面板关闭按钮复用 `create_close_button(...)`（与 `TitleBar` 的 `#btn_close` 共享 `assets/images/close.svg` 及 `close_hover` / `close_pressed` 样式，禁止用字符 `"×"` 拼装关闭键）。
    - 无边框窗口边缘缩放检测统一复用 `core/window_utils.py` 的 `hit_resize_edges(...)` 与 `cursor_for_resize_edges(...)`。
+   - **简洁文案原则**：界面标签、复选框、按钮与下拉选项禁止使用括号补充说明（如 `（即时生效）`、`(Bars)`、`(Peak Hold)`），保持文案简明直白；如需额外说明，应通过 `setToolTip(...)` 呈现。
 2. **严禁内联 `setStyleSheet(...)`**：
    - 除 `core/theme.py` 的 `Theme.apply(app)` 外，任何业务代码不得调用 `setStyleSheet(...)`。
    - 样式变体统一通过 `set_style_props(widget, variant=..., role=...)` 绑定语义属性，并在 `assets/styles/dark_theme.qss` 中集中声明。
@@ -66,8 +67,9 @@
 
 ## 四、错误处理、日志与安全
 
-1. **禁止静默吞掉关键错误**：
-   - 仅在 Qt 信号重复断开或可选平台 API（如 DWM 圆角）降级时允许安全忽略异常；文件 IO、配置保存、音频设备初始化等预期可恢复错误必须有明确降级路径或诊断输出，未捕获异常由 `main.py` 的 `excepthook` 写入 `crash.txt`。
+1. **统一日志与禁止静默吞错**：
+   - 运行期模块（`main.py`、`core/`、`widgets/`、`windows/`）严禁使用 `print(...)`，统一通过 `core/logger.py` 的 `get_logger(name)` 输出分级日志（轮转写入 `logs/mercy_kps.log`，支持 `MERCYKPS_LOG_LEVEL` 控制级别）。
+   - 仅在 Qt 信号重复断开或可选平台 API（如 DWM 圆角）降级时允许安全忽略异常；文件 IO、配置保存、音频设备初始化等预期可恢复错误必须记录 `warning` / `error` 日志，未捕获主线程与子线程异常由 `install_exception_hooks()` 统一记录并写入 `crash.txt`。
 2. **敏感信息保护**：
    - 严禁在日志、崩溃报告或仓库配置中写入用户凭据、Token 或隐私路径。
 3. **成熟依赖优先**：

@@ -96,6 +96,12 @@ def check_python_style_reuse(errors: list[str]) -> None:
                 if abs_drive_re.search(line):
                     errors.append(f"{rel}:{idx}: hardcoded absolute drive path found; use core/paths.py")
 
+        # 3. No raw print() in runtime application modules (use core/logger.py)
+        if not rel.startswith("scripts/"):
+            for idx, line in enumerate(lines, 1):
+                if re.search(r"(?<!\w)print\s*\(", line):
+                    errors.append(f"{rel}:{idx}: raw print() in runtime code; use core.logger.get_logger()")
+
     # 3. UI-layer checks (widgets/ & windows/)
     for path in _iter_py_files(UI_DIRS):
         rel = path.relative_to(ROOT).as_posix()
@@ -107,12 +113,24 @@ def check_python_style_reuse(errors: list[str]) -> None:
                 errors.append(f"{rel}:{idx}: hardcoded QColor('#...') found; use Theme.qcolor(...)")
             if re.search(r"""QFont\(\s*['"](Segoe UI|Consolas|Microsoft YaHei UI)['"]""", line):
                 errors.append(f"{rel}:{idx}: hardcoded QFont(...) found; use Theme.ui_font() or Theme.mono_font()")
+            if re.search(r"""QPushButton\(\s*['"]×['"]""", line):
+                errors.append(f"{rel}:{idx}: raw '×' close button found; reuse create_close_button() with close.svg")
 
         # 4. All QDialog subclasses in widgets/ must inherit from FramelessDialog
         if rel.startswith("widgets/") and rel != "widgets/frameless_dialog.py":
             for idx, line in enumerate(lines, 1):
                 if re.match(r"^\s*class\s+\w+\s*\(\s*QDialog\s*\)", line):
                     errors.append(f"{rel}:{idx}: inherit from FramelessDialog instead of QDialog directly")
+
+
+def check_i18n_labels(errors: list[str]) -> None:
+    from core.i18n import Trans
+
+    paren_re = re.compile(r"[（(][^）)]+[）)]")
+    for lang, mapping in Trans._dict.items():
+        for key, text in mapping.items():
+            if paren_re.search(text):
+                errors.append(f"core/i18n.py [{lang}.{key}]: parenthetical description '{text}' is forbidden in UI labels")
 
 
 def check_ui_smoke(errors: list[str]) -> None:
@@ -159,6 +177,7 @@ def main() -> int:
     check_qss_tokens_and_rules(errors)
     check_svg_palette(errors)
     check_python_style_reuse(errors)
+    check_i18n_labels(errors)
     if args.with_ui:
         check_ui_smoke(errors)
 
