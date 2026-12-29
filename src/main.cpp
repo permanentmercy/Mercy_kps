@@ -10,7 +10,37 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <cstdio>
 #include <cstring>
+#include <fstream>
+
+namespace {
+
+std::filesystem::path g_crash_base_dir;
+
+LONG WINAPI unhandled_exception_handler(EXCEPTION_POINTERS* ep) {
+    DWORD code = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+    uintptr_t addr = (ep && ep->ExceptionRecord)
+                         ? reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress)
+                         : 0;
+    uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uintptr_t offset = (addr >= base) ? (addr - base) : addr;
+
+    char buf[256]{};
+    std::snprintf(buf, sizeof(buf),
+                  "Unhandled exception 0x%08lX at offset 0x%llX",
+                  static_cast<unsigned long>(code),
+                  static_cast<unsigned long long>(offset));
+    mercy::log_error("crash", buf);
+    try {
+        std::ofstream out(g_crash_base_dir / "crash.txt", std::ios::binary | std::ios::app);
+        if (out) out << buf << "\n";
+    } catch (...) {
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+}  // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -26,6 +56,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     }
 
     const auto base_dir = mercy::get_exe_dir();
+    g_crash_base_dir = base_dir;
+    SetUnhandledExceptionFilter(unhandled_exception_handler);
     mercy::init_logger(base_dir);
     mercy::log_info("app", "Starting MercyKPS Native C++20 v" MERCYKPS_VERSION_STR);
 

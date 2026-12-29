@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing version tag to build and release (e.g. v2.0.0)'
+        description: 'Existing version tag to build and release (e.g. v3.0.0)'
         required: true
         type: string
 
@@ -20,9 +20,9 @@ concurrency:
 
 jobs:
   build_windows:
-    name: Build Windows x64 Portable
+    name: Build Windows x64 Native C++20
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
@@ -31,45 +31,34 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
+      - name: Run C++20 coding standards gate
+        shell: pwsh
+        run: pwsh -File scripts/check_standards.ps1
 
-      - name: Install verification dependencies
+      - name: Build and test C++20 Release binary
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt ruff
-
-      - name: Run coding standards, lint, and Python unit tests
-        run: |
-          python -m compileall -q main.py core widgets windows scripts tests
-          ruff check main.py core widgets windows scripts tests
-          python scripts/check_standards.py --with-ui --audit-errors
-          python -m unittest discover -s tests -v
-          python -m unittest discover -s scripts/tests -v
-
-      - name: Build and test native C++20 Release binary
-        run: |
-          cmake -S native -B native/build -A x64
-          cmake --build native/build --config Release
-          ctest --test-dir native/build -C Release --output-on-failure
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+          ctest --test-dir build -C Release --output-on-failure
 
       - name: Ensure Inno Setup is available
+        shell: pwsh
         run: |
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
 
-      - name: Build Windows native portable ZIP, installer EXE, and checksums
-        run: python scripts/release.py package $env:RELEASE_TAG --backend native --prebuilt-exe native/build/Release/MercyKPS.exe --out-dir .local/release-out --clean-out --require-installer
+      - name: Build Windows portable ZIP, installer EXE, and checksums
+        shell: pwsh
+        run: pwsh -File scripts/release.ps1 package $env:RELEASE_TAG -PrebuiltExe build/Release/MercyKPS.exe -OutDir .local/release-out -CleanOut -RequireInstaller
 
       - name: Validate version and extract release notes
-        run: python scripts/release.py notes $env:RELEASE_TAG .local/release-out/release-notes.md
+        shell: pwsh
+        run: pwsh -File scripts/release.ps1 notes $env:RELEASE_TAG .local/release-out/release-notes.md
 
       - name: Verify package checksums
-        run: python scripts/release.py verify .local/release-out
+        shell: pwsh
+        run: pwsh -File scripts/release.ps1 verify .local/release-out
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -82,17 +71,12 @@ jobs:
     name: Publish GitHub Release
     needs: build_windows
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: write
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
@@ -100,7 +84,9 @@ jobs:
           path: release-bundle
 
       - name: Re-verify SHA-256 checksums
-        run: python3 scripts/release.py verify release-bundle
+        run: |
+          cd release-bundle
+          sha256sum -c SHA256SUMS.txt
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2

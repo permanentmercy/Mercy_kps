@@ -16,80 +16,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint_and_standards:
-    name: Lint, Standards & Script Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install Ruff
-        run: python -m pip install ruff
-
-      - name: Compile check all Python sources
-        run: python -m compileall -q main.py core widgets windows scripts tests
-
-      - name: Run Ruff lint check
-        run: ruff check main.py core widgets windows scripts tests
-
-      - name: Run static standards gate & error-logging audit
-        run: python scripts/check_standards.py --audit-errors
-
-      - name: Run release & logger unit tests
-        run: python -m unittest discover -s scripts/tests -v
-
-  test_windows_core_and_ui:
-    name: Windows Core & Offscreen UI Tests
+  build_and_test_cpp:
+    name: Windows C++20 Build, Standards & Unit Tests
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
+      - name: Run C++20 coding standards gate
+        shell: pwsh
+        run: pwsh -File scripts/check_standards.ps1
 
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+      - name: Configure C++20 project
+        run: cmake -S . -B build -A x64
 
-      - name: Run core & offscreen UI behavior tests
-        run: python -m unittest discover -s tests -v
+      - name: Build Release binary and unit tests
+        run: cmake --build build --config Release
 
-      - name: Run full standards gate with UI smoke
-        run: python scripts/check_standards.py --with-ui
+      - name: Run C++20 unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
 
-  build_and_test_native_cpp:
-    name: Windows Native C++20 Build & Tests
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Configure native C++20 project
-        run: cmake -S native -B native/build -A x64
-
-      - name: Build Release native binary and unit tests
-        run: cmake --build native/build --config Release
-
-      - name: Run native C++20 unit tests
-        run: ctest --test-dir native/build -C Release --output-on-failure
-
-      - name: Verify native binary size is under 5 MB
+      - name: Verify MercyKPS.exe size is under 5 MB
         shell: pwsh
         run: |
-          $exe = Get-Item "native/build/Release/MercyKPS.exe"
+          $exe = Get-Item "build/Release/MercyKPS.exe"
           $mb = [math]::Round($exe.Length / 1MB, 3)
-          Write-Host "Native MercyKPS.exe size: $($exe.Length) bytes ($mb MB)"
+          Write-Host "MercyKPS.exe size: $($exe.Length) bytes ($mb MB)"
           if ($exe.Length -gt 5MB) {
-            throw "Native binary exceeded 5 MB limit: $mb MB"
+            throw "MercyKPS.exe exceeded 5 MB budget: $mb MB"
           }
