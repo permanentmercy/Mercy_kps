@@ -1,6 +1,28 @@
 from pynput import keyboard
 from core.events import events
 
+# Modifier aliases so binding generic "ctrl"/"shift"/"alt" matches left/right physical keys
+_MODIFIER_ALIASES = {
+    "ctrl": {"ctrl", "ctrl_l", "ctrl_r"},
+    "shift": {"shift", "shift_l", "shift_r"},
+    "alt": {"alt", "alt_l", "alt_r", "alt_gr"},
+}
+
+
+def key_code_matches(configured_code: str, pressed_code: str) -> bool:
+    """Check whether an incoming key_code matches a key's configured key_code."""
+    cfg = (configured_code or "").lower()
+    prs = (pressed_code or "").lower()
+    if not cfg or not prs:
+        return False
+    if cfg == prs:
+        return True
+    aliases = _MODIFIER_ALIASES.get(cfg)
+    if aliases and prs in aliases:
+        return True
+    return False
+
+
 class KeyListener:
     def __init__(self):
         self.listener = None
@@ -13,7 +35,7 @@ class KeyListener:
         self.pressed_keys.clear()
         self.listener = keyboard.Listener(
             on_press=self.on_press,
-            on_release=self.on_release
+            on_release=self.on_release,
         )
         self.listener.start()
         self.is_running = True
@@ -24,6 +46,7 @@ class KeyListener:
         self.pressed_keys.clear()
         if self.listener:
             self.listener.stop()
+            self.listener = None
         self.is_running = False
 
     def on_press(self, key):
@@ -42,32 +65,32 @@ class KeyListener:
 
     def _get_key_str(self, key):
         try:
-            # 1. Handle keyboard.Key (special keys like ctrl, shift, space, etc.)
-            if not hasattr(key, 'char') and hasattr(key, 'name'):
+            # 1. Special keys (ctrl_l, shift, space, enter, f1..f12, etc.)
+            if not hasattr(key, "char") and hasattr(key, "name"):
                 return str(key.name).lower()
-                
-            # 2. Handle KeyCode where vk is present (using physical virtual key code)
-            if hasattr(key, 'vk') and key.vk is not None:
+
+            # 2. Virtual key code mapping (physical key independent of Shift/IME)
+            if hasattr(key, "vk") and key.vk is not None:
                 vk = key.vk
                 if 65 <= vk <= 90:
                     return chr(vk).lower()
                 if 48 <= vk <= 57:
                     return chr(vk)
-                # Common OEM key codes on Windows
+                if 96 <= vk <= 105:
+                    return f"num_{vk - 96}"
                 vk_map = {
                     186: ";", 187: "=", 188: ",", 189: "-", 190: ".", 191: "/",
-                    192: "`", 219: "[", 220: "\\", 221: "]", 222: "'"
+                    192: "`", 219: "[", 220: "\\", 221: "]", 222: "'",
                 }
                 if vk in vk_map:
                     return vk_map[vk]
-                    
-            # 3. Handle KeyCode via char as fallback
-            if hasattr(key, 'char') and key.char is not None:
-                # Handle control characters under Ctrl modifier (ASCII 1-31)
+
+            # 3. Fallback via char
+            if hasattr(key, "char") and key.char is not None:
                 if len(key.char) == 1:
                     val = ord(key.char)
                     if 1 <= val <= 26:
-                        return chr(val + 96) # 'a' - 'z'
+                        return chr(val + 96)
                     elif val == 27:
                         return "["
                     elif val == 28:
@@ -75,7 +98,7 @@ class KeyListener:
                     elif val == 29:
                         return "]"
                 return str(key.char).lower()
-                    
+
             return str(key).replace("'", "").lower()
         except Exception:
             return None

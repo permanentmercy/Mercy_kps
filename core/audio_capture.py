@@ -1,7 +1,9 @@
 """
 core/audio_capture.py
 Singleton that captures Windows system audio (WASAPI loopback) in a background
-thread and exposes a normalised FFT bar array for the kps_visualizer widget.
+thread using a 4096-sample sliding ring buffer (512-sample chunk push) for
+high bass frequency resolution (~11 Hz/bin) and low latency (~10 ms), plus
+WASAPI silence-timeout detection so spectrum bars fall cleanly when audio stops.
 """
 import threading
 import time
@@ -20,19 +22,16 @@ except ImportError:
 
 
 class AudioCapture:
-    """Singleton WASAPI loopback capture.
-
-    Usage:
-        ac = AudioCapture.instance()
-        ac.start()          # idempotent
-        bars = ac.get_bars(n=16)
-        ac.stop()           # call on app exit
-    """
+    """Singleton WASAPI loopback capture with sliding ring buffer."""
 
     _instance = None
     _lock = threading.Lock()
     _global_pa = None
     _global_pa_lock = threading.Lock()
+
+    FFT_SIZE = 4096
+    CHUNK_SIZE = 512
+    SILENCE_TIMEOUT_SEC = 0.14  # WASAPI loopback pauses callbacks during silence
 
     @classmethod
     def instance(cls) -> "AudioCapture":
@@ -44,12 +43,11 @@ class AudioCapture:
     @classmethod
     def get_pa(cls):
         with cls._global_pa_lock:
-            if cls._global_pa is None:
-                if _HAS_PYAUDIO:
-                    try:
-                        cls._global_pa = pyaudio.PyAudio()
-                    except Exception:
-                        pass
+            if cls._global_pa is None and _HAS_PYAUDIO:
+                try:
+                    cls._global_pa = pyaudio.PyAudio()
+                except Exception:
+                    pass
             return cls._global_pa
 
     @classmethod
@@ -68,22 +66,21 @@ class AudioCapture:
         self._thread: threading.Thread | None = None
         self._stream = None
         self._device_name = None
+        self._last_fail_time: float = 0.0
+        self._retry_cooldown: float = 5.0
 
-        # Shared raw FFT magnitude array (half of FFT size)
-        self._fft_mag = []
-        self._fft_lock = threading.Lock()
+        self._buf_lock = threading.Lock()
+        self._ring = np.zeros(self.FFT_SIZE, dtype=np.float32) if _HAS_NUMPY else []
+        self._last_audio_time: float = 0.0
 
-        self._sample_rate = 44100
-        self._chunk = 1024
+        self._sample_rate = 48000
         self._channels = 2
-        self.error: str = ""          # last init error, empty = OK
-        self.available: bool = False  # True once stream opened OK
-
-    # ── Public API ────────────────────────────────────────────────────────
+        self.error: str = ""
+        self.available: bool = False
 
     @classmethod
     def get_loopback_devices(cls) -> list:
-        """Returns a list of dicts: [{'index': idx, 'name': name}] of all WASAPI loopback devices."""
+        """Return list of dicts: [{'index': idx, 'name': name}] of all WASAPI loopback devices."""
         pa = cls.get_pa()
         if pa is None:
             return []
@@ -92,79 +89,62 @@ class AudioCapture:
             for i in range(pa.get_device_count()):
                 d = pa.get_device_info_by_index(i)
                 if d.get("isLoopbackDevice"):
-                    devices.append({
-                        'index': i,
-                        'name': d['name']
-                    })
+                    devices.append({"index": i, "name": d["name"]})
         except Exception:
             pass
         return devices
 
-    def start(self, device_name=None):
-        """Start the background capture thread with a specific device_name (idempotent if same device)."""
+    def start(self, device_name=None, force_retry: bool = False):
+        """Start background capture thread (idempotent, with failure cooldown)."""
         if self._running and self._device_name == device_name:
             return
-        
+
+        if not force_retry and self._device_name == device_name:
+            if time.monotonic() - self._last_fail_time < self._retry_cooldown:
+                return
+
         if self._running:
             self.stop()
 
         self._device_name = device_name
+        self.error = ""
+        self.available = False
+        if _HAS_NUMPY:
+            with self._buf_lock:
+                self._ring.fill(0.0)
+                self._last_audio_time = 0.0
         self._running = True
         self._thread = threading.Thread(target=self._run, daemon=True, name="AudioCapture")
         self._thread.start()
 
     def stop(self):
-        """Signal the capture thread to stop."""
         self._running = False
-        if self._thread:
+        if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+        self._thread = None
         self._cleanup()
 
-    def get_bars(self, n: int = 16) -> list:
-        """Return n normalised bar heights [0..1] from the last FFT frame."""
-        with self._fft_lock:
-            mag = list(self._fft_mag)
-
-        if not mag:
-            return [0.0] * n
-
-        # Bin the spectrum into n groups
-        usable = len(mag)
-        bin_size = max(1, usable // n)
-        bars = []
-        if _HAS_NUMPY:
-            arr = np.asarray(mag, dtype=np.float32)
-            for i in range(n):
-                start = i * bin_size
-                end = min(start + bin_size, usable)
-                bars.append(float(arr[start:end].mean()) if end > start else 0.0)
-        else:
-            for i in range(n):
-                start = i * bin_size
-                end = min(start + bin_size, usable)
-                chunk = mag[start:end]
-                bars.append(sum(chunk) / len(chunk) if chunk else 0.0)
-
-        # Normalise
-        mx = max(bars) if bars else 0.0
-        if mx > 1e-6:
-            bars = [v / mx for v in bars]
-        return bars
-
-    # ── Internal ──────────────────────────────────────────────────────────
+    def get_pcm_frame(self):
+        """Return (samples_np_float32_copy, sample_rate) or (None, sample_rate) on silence."""
+        if not _HAS_NUMPY or not self.available:
+            return None, self._sample_rate
+        now = time.monotonic()
+        with self._buf_lock:
+            if now - self._last_audio_time > self.SILENCE_TIMEOUT_SEC:
+                return None, self._sample_rate
+            return self._ring.copy(), self._sample_rate
 
     def _run(self):
         pa = self.get_pa()
         if pa is None:
             self.error = "pyaudiowpatch not installed or failed to initialize"
+            self._last_fail_time = time.monotonic()
             self._running = False
             return
 
         try:
             loopback_device = None
 
-
-            # Try to match the saved device_name
             if self._device_name and self._device_name != "default":
                 for i in range(pa.get_device_count()):
                     d = pa.get_device_info_by_index(i)
@@ -172,25 +152,34 @@ class AudioCapture:
                         loopback_device = d
                         break
 
-            # Fallback to default speakers loopback
+            if loopback_device is None and hasattr(pa, "get_default_wasapi_loopback"):
+                try:
+                    loopback_device = pa.get_default_wasapi_loopback()
+                except Exception:
+                    loopback_device = None
+
             if loopback_device is None:
                 wasapi_info = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
                 default_speakers_idx = wasapi_info["defaultOutputDevice"]
                 device_info = pa.get_device_info_by_index(default_speakers_idx)
+                base_name = device_info["name"]
 
                 for i in range(pa.get_device_count()):
                     d = pa.get_device_info_by_index(i)
-                    if d.get("isLoopbackDevice") and d["name"] == device_info["name"]:
+                    if d.get("isLoopbackDevice") and (
+                        d["name"] == base_name or d["name"].startswith(base_name)
+                    ):
                         loopback_device = d
                         break
 
             if loopback_device is None:
                 self.error = "No WASAPI loopback device found"
+                self._last_fail_time = time.monotonic()
                 self._running = False
                 return
 
             self._sample_rate = int(loopback_device["defaultSampleRate"])
-            self._channels = min(2, loopback_device["maxInputChannels"])
+            self._channels = max(1, min(2, int(loopback_device["maxInputChannels"])))
 
             self._stream = pa.open(
                 format=pyaudio.paFloat32,
@@ -198,41 +187,43 @@ class AudioCapture:
                 rate=self._sample_rate,
                 input=True,
                 input_device_index=loopback_device["index"],
-                frames_per_buffer=self._chunk,
+                frames_per_buffer=self.CHUNK_SIZE,
             )
             self.available = True
 
             while self._running:
                 try:
-                    raw = self._stream.read(self._chunk, exception_on_overflow=False)
-                    self._process(raw)
+                    raw = self._stream.read(self.CHUNK_SIZE, exception_on_overflow=False)
+                    self._push_pcm(raw)
                 except Exception:
                     time.sleep(0.01)
 
         except Exception as exc:
             self.error = str(exc)
+            self._last_fail_time = time.monotonic()
             self._running = False
         finally:
+            self.available = False
             self._cleanup()
 
-    def _process(self, raw: bytes):
-        """Convert raw bytes → FFT magnitude spectrum."""
+    def _push_pcm(self, raw: bytes):
         if not _HAS_NUMPY:
             return
         try:
             data = np.frombuffer(raw, dtype=np.float32)
-            # Mix to mono
-            if self._channels == 2:
-                data = data.reshape(-1, 2).mean(axis=1)
-            # Apply Hanning window then FFT
-            window = np.hanning(len(data))
-            spectrum = np.abs(np.fft.rfft(data * window))
-            # Discard DC bin, keep only useful range (up to 8 kHz-ish)
-            spectrum = spectrum[1:]
-            max_bin = max(1, len(spectrum) // 2)
-            spectrum = spectrum[:max_bin]
-            with self._fft_lock:
-                self._fft_mag = spectrum.tolist()
+            if self._channels == 2 and len(data) >= 2:
+                n_frames = len(data) // 2
+                data = data[: n_frames * 2].reshape(n_frames, 2).mean(axis=1)
+            n = len(data)
+            if n == 0:
+                return
+            with self._buf_lock:
+                if n >= self.FFT_SIZE:
+                    self._ring[:] = data[-self.FFT_SIZE :]
+                else:
+                    self._ring[:-n] = self._ring[n:]
+                    self._ring[-n:] = data
+                self._last_audio_time = time.monotonic()
         except Exception:
             pass
 
@@ -244,4 +235,3 @@ class AudioCapture:
                 self._stream = None
         except Exception:
             pass
-

@@ -1,110 +1,168 @@
-from PyQt6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
+from PyQt6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QWidget
+)
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QKeyEvent
 from core.i18n import Trans
+
 
 class AddKeyDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.selected_key_code = None
         self.selected_key_type = "normal"
-        
-        # Frameless dialog (DO NOT use Popup flag, as it prevents keyboard focus on Windows)
+
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setModal(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.resize(360, 240)
-        
+        self.setFixedWidth(440)
+
         self.setStyleSheet("""
-            QDialog {
-                background-color: #0a0a0a;
-                border: 1px solid #333333;
-                border-radius: 12px;
+            QDialog { background-color: transparent; }
+            #AddKeyBg {
+                background-color: #111114;
+                border: 1px solid #27272A;
+                border-radius: 14px;
             }
-            QLabel {
-                color: #ffffff;
-                font-size: 14px;
-                font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+            QLabel#lbl_prompt {
+                color: #FAFAFA;
+                font-size: 15px;
+                font-weight: 600;
             }
-            QPushButton {
-                background-color: #1e1e1e;
-                border: 1px solid #333333;
-                border-radius: 6px;
-                color: #dddddd;
-                padding: 8px 12px;
-                font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+            QLabel#lbl_esc_hint {
+                color: #71717A;
+                font-size: 11px;
+            }
+            QLabel#lbl_special {
+                color: #A1A1AA;
                 font-size: 12px;
             }
-            QPushButton:hover {
-                background-color: #2a2a2a;
-                border-color: #ffffff;
-                color: #ffffff;
+            QPushButton.specialBtn {
+                background-color: #18181B;
+                border: 1px solid #27272A;
+                border-radius: 8px;
+                color: #E4E4E7;
+                padding: 10px 12px;
+                font-size: 12px;
+                font-weight: 500;
             }
-            QPushButton:pressed {
-                background-color: #111111;
+            QPushButton.specialBtn:hover {
+                background-color: #222226;
+                border-color: #FAFAFA;
+                color: #FFFFFF;
+            }
+            QPushButton.specialBtn:pressed {
+                background-color: #09090B;
+            }
+            QPushButton#btn_dlg_close {
+                background-color: transparent;
+                border: none;
+                border-radius: 6px;
+                color: #71717A;
+                font-size: 16px;
+                font-weight: 600;
+                padding: 0;
+            }
+            QPushButton#btn_dlg_close:hover {
+                background-color: #27272A;
+                color: #FAFAFA;
             }
         """)
-        
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(15)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        bg = QWidget(self)
+        bg.setObjectName("AddKeyBg")
+        outer.addWidget(bg)
+
+        layout = QVBoxLayout(bg)
+        layout.setContentsMargins(20, 16, 20, 20)
+        layout.setSpacing(14)
+
+        # Top row with close button
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.addStretch()
+        btn_close = QPushButton("×")
+        btn_close.setObjectName("btn_dlg_close")
+        btn_close.setFixedSize(26, 26)
+        btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.clicked.connect(self.reject)
+        top_row.addWidget(btn_close)
+        layout.addLayout(top_row)
+
+        # Prompt badge
         self.lbl_prompt = QLabel()
+        self.lbl_prompt.setObjectName("lbl_prompt")
         self.lbl_prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_prompt)
-        
-        # Separator line
+
+        self.lbl_esc = QLabel()
+        self.lbl_esc.setObjectName("lbl_esc_hint")
+        self.lbl_esc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.lbl_esc)
+
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
-        line.setFrameShadow(QFrame.Shadow.Sunken)
-        line.setStyleSheet("background-color: #222222; max-height: 1px; border: none;")
+        line.setStyleSheet("background-color: #222226; max-height: 1px; border: none;")
         layout.addWidget(line)
-        
-        self.lbl_special_prompt = QLabel()
-        self.lbl_special_prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_special_prompt.setStyleSheet("font-size: 12px; color: #888888;")
-        layout.addWidget(self.lbl_special_prompt)
-        
-        btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(10)
-        
-        self.btn_kps = QPushButton()
-        self.btn_kps.clicked.connect(lambda: self._select_special("kps"))
-        btn_layout.addWidget(self.btn_kps)
-        
-        self.btn_total = QPushButton()
-        self.btn_total.clicked.connect(lambda: self._select_special("total_clicks"))
-        btn_layout.addWidget(self.btn_total)
-        
-        self.btn_active = QPushButton()
-        self.btn_active.clicked.connect(lambda: self._select_special("active_keys_count"))
-        btn_layout.addWidget(self.btn_active)
-        
-        layout.addLayout(btn_layout)
-        
-        # Second row: visualizer
-        btn_layout2 = QHBoxLayout()
-        btn_layout2.setSpacing(10)
-        self.btn_visualizer = QPushButton()
-        self.btn_visualizer.clicked.connect(lambda: self._select_special("kps_visualizer"))
-        btn_layout2.addWidget(self.btn_visualizer)
-        layout.addLayout(btn_layout2)
-        
-        self.retranslate_ui()
 
-    def _select_special(self, key_type):
+        self.lbl_special_prompt = QLabel()
+        self.lbl_special_prompt.setObjectName("lbl_special")
+        self.lbl_special_prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.lbl_special_prompt)
+
+        grid = QGridLayout()
+        grid.setSpacing(8)
+
+        self.btn_kps = QPushButton()
+        self.btn_kps.setProperty("class", "specialBtn")
+        self.btn_kps.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_kps.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_kps.clicked.connect(lambda: self._select_special("kps"))
+        grid.addWidget(self.btn_kps, 0, 0)
+
+        self.btn_total = QPushButton()
+        self.btn_total.setProperty("class", "specialBtn")
+        self.btn_total.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_total.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_total.clicked.connect(lambda: self._select_special("total_clicks"))
+        grid.addWidget(self.btn_total, 0, 1)
+
+        self.btn_active = QPushButton()
+        self.btn_active.setProperty("class", "specialBtn")
+        self.btn_active.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_active.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_active.clicked.connect(lambda: self._select_special("active_keys_count"))
+        grid.addWidget(self.btn_active, 1, 0)
+
+        self.btn_visualizer = QPushButton()
+        self.btn_visualizer.setProperty("class", "specialBtn")
+        self.btn_visualizer.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_visualizer.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_visualizer.clicked.connect(lambda: self._select_special("kps_visualizer"))
+        grid.addWidget(self.btn_visualizer, 1, 1)
+
+        layout.addLayout(grid)
+        self.retranslate_ui()
+        self.adjustSize()
+
+    def _select_special(self, key_type: str):
         self.selected_key_type = key_type
         self.selected_key_code = ""
         self.accept()
 
     def retranslate_ui(self):
         self.lbl_prompt.setText(Trans.t("add_key_prompt", "请按下您想要添加的按键"))
-        self.lbl_special_prompt.setText(Trans.t("add_key_special_prompt", "或者选择添加特殊功能按钮："))
-        self.btn_kps.setText(Trans.t("add_key_kps", "每秒点击数 (KPS)"))
+        self.lbl_esc.setText(Trans.t("add_key_esc_hint", "按 Esc 取消"))
+        self.lbl_special_prompt.setText(Trans.t("add_key_special_prompt", "或选择添加特殊功能组件"))
+        self.btn_kps.setText(Trans.t("add_key_kps", "每秒点击 (KPS)"))
         self.btn_total.setText(Trans.t("add_key_total", "总点击数 (Total)"))
-        self.btn_active.setText(Trans.t("add_key_active", "当前触发数 (Active)"))
-        self.btn_visualizer.setText(Trans.t("add_key_visualizer", "音频可视化 (Visualizer)"))
+        self.btn_active.setText(Trans.t("add_key_active", "当前触发 (Active)"))
+        self.btn_visualizer.setText(Trans.t("add_key_visualizer", "频谱可视化 (Visualizer)"))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -113,10 +171,8 @@ class AddKeyDialog(QDialog):
         self.setFocus()
 
     def changeEvent(self, event):
-        # Cancel dialog when focus is lost (clicking outside)
-        if event.type() == QEvent.Type.ActivationChange:
-            if not self.isActiveWindow():
-                self.reject()
+        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
+            self.reject()
         super().changeEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent):
@@ -124,19 +180,20 @@ class AddKeyDialog(QDialog):
         if key == Qt.Key.Key_Escape:
             self.reject()
             return
-            
-        # Map key using local mapper
-        key_name = self._map_qt_key(key, event.text())
+
+        key_name = self._map_qt_key(key, event.modifiers())
         if key_name:
-            print(f"AddKeyDialog: Natively captured key: {key_name}", flush=True)
             self.selected_key_code = key_name
             self.selected_key_type = "normal"
             self.accept()
         else:
             event.ignore()
 
-    def _map_qt_key(self, key, text):
-        # Map common Qt keys to pynput/standard format
+    def _map_qt_key(self, key, modifiers):
+        is_keypad = bool(modifiers & Qt.KeyboardModifier.KeypadModifier)
+        if is_keypad and Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
+            return f"num_{key - Qt.Key.Key_0}"
+
         mapping = {
             Qt.Key.Key_Space: "space",
             Qt.Key.Key_Return: "enter",
@@ -153,15 +210,17 @@ class AddKeyDialog(QDialog):
             Qt.Key.Key_CapsLock: "caps_lock",
             Qt.Key.Key_PageUp: "page_up",
             Qt.Key.Key_PageDown: "page_down",
+            Qt.Key.Key_Insert: "insert",
+            Qt.Key.Key_Delete: "delete",
+            Qt.Key.Key_Home: "home",
+            Qt.Key.Key_End: "end",
         }
         if key in mapping:
             return mapping[key]
-            
-        # F1 - F12
+
         if Qt.Key.Key_F1 <= key <= Qt.Key.Key_F12:
             return f"f{key - Qt.Key.Key_F1 + 1}"
-            
-        # Handle standard symbol keys directly by Qt Key enum to avoid Shift modifications
+
         symbol_mapping = {
             Qt.Key.Key_BracketLeft: "[",
             Qt.Key.Key_BracketRight: "]",
@@ -178,10 +237,9 @@ class AddKeyDialog(QDialog):
         if key in symbol_mapping:
             return symbol_mapping[key]
 
-        # Handle standard alphanumeric keys directly by Qt Key enum to avoid Shift/Caps modifications
         if Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
             return chr(key).lower()
         if Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
             return chr(key)
-            
+
         return None

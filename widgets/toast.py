@@ -1,46 +1,49 @@
 from PyQt6.QtWidgets import QLabel
-from PyQt6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QPoint
+
 
 class Toast(QLabel):
-    def __init__(self, parent, text, duration=3000):
+    def __init__(self, parent, text: str, duration: int = 2400):
         super().__init__(parent)
         self.setText(text)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setStyleSheet("""
             QLabel {
-                background-color: rgba(30, 30, 30, 240);
-                color: #ffcc00;
-                border: 1px solid #ffcc00;
+                background-color: rgba(24, 24, 27, 245);
+                color: #FAFAFA;
+                border: 1px solid #3F3F46;
                 border-radius: 8px;
-                padding: 10px 20px;
-                font-weight: bold;
-                font-size: 14px;
+                padding: 8px 16px;
+                font-weight: 600;
+                font-size: 12px;
             }
         """)
-        self.adjustSize()
-        
-        # Position at bottom right
-        if parent:
-            pw, ph = parent.width(), parent.height()
-            self.move(pw - self.width() - 20, ph - self.height() - 20)
-            
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.adjustSize()
+
+        # Correctly map parent bottom-right to global screen coordinates
+        if parent:
+            top_left = parent.mapToGlobal(QPoint(0, 0))
+            x = top_left.x() + parent.width() - self.width() - 20
+            y = top_left.y() + parent.height() - self.height() - 42
+            self.move(x, y)
+
         self.show()
-        
-        # Fade out animation
+
         self.anim = QPropertyAnimation(self, b"windowOpacity")
-        self.anim.setDuration(500)
+        self.anim.setDuration(350)
         self.anim.setStartValue(1.0)
         self.anim.setEndValue(0.0)
         self.anim.setEasingCurve(QEasingCurve.Type.InQuad)
-        
+        self.anim.finished.connect(self.deleteLater)
+
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self._start_fade_out)
+        self.timer.timeout.connect(self.anim.start)
         self.timer.start(duration)
-        
-    def _start_fade_out(self):
-        self.anim.start()
-        self.anim.finished.connect(self.deleteLater)

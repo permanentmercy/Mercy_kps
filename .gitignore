@@ -83,5 +83,9 @@ Desktop.ini
 
 # Project specific local files
 setting.json
+settings/
+public/
 crash.txt
+crash_log.txt
+config.json
 *.log

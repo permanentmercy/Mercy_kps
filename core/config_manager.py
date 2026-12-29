@@ -1,93 +1,102 @@
 import json
-import os
 from pathlib import Path
+from core.paths import get_data_path
+
 
 class ConfigManager:
-    PATH = Path("setting.json")
-    SETTINGS_DIR = Path("settings")
-    
+    PATH = get_data_path("setting.json")
+    SETTINGS_DIR = get_data_path("settings")
+
     _config = None
     _profile_missing_alert = False
+
+    @classmethod
+    def resolve_profile_path(cls, profile_str: str) -> Path:
+        p = Path(profile_str)
+        if p.is_absolute():
+            return p
+        return get_data_path(profile_str)
 
     @classmethod
     def load(cls, force=False) -> dict:
         if cls._config is None or force:
             cls._profile_missing_alert = False
-            
-            # Ensure settings directory exists
+
             if not cls.SETTINGS_DIR.exists():
                 cls.SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
             if cls.PATH.exists():
                 try:
-                    with open(cls.PATH, 'r', encoding='utf-8') as f:
+                    with open(cls.PATH, "r", encoding="utf-8") as f:
                         cls._config = json.load(f)
                 except Exception as e:
                     print(f"Failed to load config: {e}")
                     cls._config = cls.default_app_config()
             else:
                 cls._config = cls.default_app_config()
-                
+
+            # Ensure essential defaults exist
+            defaults = cls.default_app_config()
+            for k, v in defaults.items():
+                if k not in cls._config:
+                    cls._config[k] = v
+                elif isinstance(v, dict) and isinstance(cls._config[k], dict):
+                    for sub_k, sub_v in v.items():
+                        cls._config[k].setdefault(sub_k, sub_v)
+
             # Handle Profile / Keys
             last_profile = cls._config.get("last_profile", "settings/default.json")
-            profile_path = Path(last_profile)
-            
+            profile_path = cls.resolve_profile_path(last_profile)
+
             profile_version = 1
             if profile_path.exists():
                 try:
-                    with open(profile_path, 'r', encoding='utf-8') as f:
+                    with open(profile_path, "r", encoding="utf-8") as f:
                         profile_data = json.load(f)
                         cls._config["keys"] = profile_data.get("keys", [])
                         profile_version = profile_data.get("version", 1)
-                except Exception:
+                except Exception as e:
+                    print(f"Failed to load profile {profile_path}: {e}")
                     cls._config["keys"] = cls.default_keys()
             else:
-                # Profile is missing
-                # Check if there are any other profiles
                 available_profiles = list(cls.SETTINGS_DIR.glob("*.json"))
                 if not available_profiles:
-                    # Create default profile
                     default_profile = cls.SETTINGS_DIR / "default.json"
                     cls._config["last_profile"] = "settings/default.json"
                     cls._config["keys"] = cls.default_keys()
                     profile_version = 2
-                    # Will be saved in cls.save() later, but let's save the profile explicitly here
-                    with open(default_profile, 'w', encoding='utf-8') as f:
+                    with open(default_profile, "w", encoding="utf-8") as f:
                         json.dump({"version": 2, "keys": cls._config["keys"]}, f, indent=2, ensure_ascii=False)
                 else:
-                    # Alert user to select a new one
                     cls._profile_missing_alert = True
                     cls._config["keys"] = []
-            
+
             # Convert pixel coordinates to grid index if needed
             grid_size = cls._config.setdefault("display_window", {}).setdefault("grid_size", 2)
             if grid_size > 50:
                 grid_size = 2
                 cls._config["display_window"]["grid_size"] = 2
-            
+
             if profile_version < 2:
                 for k in cls._config.get("keys", []):
-                    # If coordinate is likely a pixel value (> 30), convert it to grid index
                     if grid_size > 0 and (k.get("x", 0) > 30 or k.get("y", 0) > 30):
                         k["x"] = int(round(k.get("x", 0) / (60 / grid_size)))
                         k["y"] = int(round(k.get("y", 0) / (60 / grid_size)))
             else:
-                # Fix corrupted version 2 profiles that have the default key's pixel coordinates
                 for k in cls._config.get("keys", []):
                     if grid_size > 0 and k.get("x", 0) == 50 and k.get("y", 0) == 200:
                         k["x"] = int(round(50 / (60 / grid_size)))
                         k["y"] = int(round(200 / (60 / grid_size)))
-            
+
             cls._config["profile_version"] = 2
-            
-            # Always save app config to ensure it's up to date
-            cls.save(cls._config, save_profile=True)
-                
-            # Set language
+
+            # Persist only if profile wasn't missing (avoid overwriting a missing profile path)
+            cls.save(cls._config, save_profile=not cls._profile_missing_alert)
+
             from core.i18n import Trans
             Trans.set_language(cls._config.get("language", "zh_CN"))
-            
+
         return cls._config
-    
+
     @classmethod
     def save(cls, config: dict = None, save_profile: bool = True):
         if config is not None:
@@ -95,37 +104,41 @@ class ConfigManager:
         if cls._config is None:
             cls._config = cls.default_app_config()
             cls._config["keys"] = cls.default_keys()
-            
-        # Split configs
+
         app_config = {k: v for k, v in cls._config.items() if k not in ("keys", "profile_version")}
         keys_config = {
             "version": cls._config.get("profile_version", 2),
-            "keys": cls._config.get("keys", [])
+            "keys": cls._config.get("keys", []),
         }
-        
-        # Save App Config
+
         try:
-            with open(cls.PATH, 'w', encoding='utf-8') as f:
+            cls.PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(cls.PATH, "w", encoding="utf-8") as f:
                 json.dump(app_config, f, indent=2, ensure_ascii=False)
         except Exception as e:
             print(f"Failed to save app config: {e}")
-            
-        # Save Profile Config
+
         if save_profile:
-            profile_path = Path(app_config.get("last_profile", "settings/default.json"))
+            profile_path = cls.resolve_profile_path(app_config.get("last_profile", "settings/default.json"))
             try:
-                # Ensure directory exists just in case
                 profile_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(profile_path, 'w', encoding='utf-8') as f:
+                with open(profile_path, "w", encoding="utf-8") as f:
                     json.dump(keys_config, f, indent=2, ensure_ascii=False)
             except Exception as e:
                 print(f"Failed to save profile config: {e}")
+
+    @classmethod
+    def get_current_profile_name(cls) -> str:
+        cfg = cls.load()
+        last_profile = cfg.get("last_profile", "settings/default.json")
+        return Path(last_profile).stem
 
     @classmethod
     def default_app_config(cls) -> dict:
         return {
             "version": "1.0",
             "language": "zh_CN",
+            "enable_listener": True,
             "display_window": {
                 "x": 100, "y": 100,
                 "width": 1000, "height": 600,
@@ -136,7 +149,8 @@ class ConfigManager:
                 "grid_color": [255, 255, 255, 26],
                 "text_offset_y": 0,
                 "counter_offset_y": 20,
-                "editor_key_size": 60
+                "editor_key_size": 60,
+                "key_spacing": 0,
             },
             "rain": {
                 "enabled": True,
@@ -144,13 +158,15 @@ class ConfigManager:
                 "grow_speed": 6,
                 "fade_speed": 0.018,
                 "fade_enabled": True,
-                "color_link": True
+                "color_link": True,
             },
             "associated_startup_enabled": False,
             "associated_app_path": "",
-            "last_profile": "settings/default.json"
+            "associated_app_paths": [],
+            "autostart_enabled": False,
+            "last_profile": "settings/default.json",
         }
-        
+
     @classmethod
     def default_keys(cls) -> list:
         return [
@@ -175,6 +191,6 @@ class ConfigManager:
                 "text_offset_y": 0,
                 "counter": 0,
                 "counter_autofit": False,
-                "rain_color": [255, 255, 255, 160]
+                "rain_color": [255, 255, 255, 160],
             }
         ]

@@ -1,6 +1,7 @@
 from PyQt6.QtWidgets import QWidget
-from PyQt6.QtGui import QPainter, QColor, QPen, QMouseEvent
+from PyQt6.QtGui import QPainter, QColor, QMouseEvent
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF
+
 
 class SmoothSlider(QWidget):
     valueChanged = pyqtSignal(int)
@@ -8,63 +9,75 @@ class SmoothSlider(QWidget):
 
     def __init__(self, min_val=0, max_val=100, default_val=50, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(100, 30)
+        self.setMinimumSize(90, 26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._min = min_val
         self._max = max_val
-        self._val = default_val
+        self._val = max(self._min, min(self._max, default_val))
         self._hover = False
-        
-        # Style constants
-        self.TRACK_H = 4
-        self.THUMB_R = 8
-        self.TRACK_COLOR = QColor("#333333")
-        self.FILL_COLOR = QColor("#ffffff")
-        self.THUMB_COLOR = QColor("#ffffff")
-        self.GLOW_COLOR = QColor(255, 255, 255, 64)
+        self._pressed = False
 
-    def value(self):
+        # Monochrome OLED style constants
+        self.TRACK_H = 4
+        self.THUMB_R = 7
+        self.TRACK_COLOR = QColor("#27272A")
+        self.FILL_COLOR = QColor("#FAFAFA")
+        self.THUMB_COLOR = QColor("#FFFFFF")
+        self.THUMB_RING = QColor("#09090B")
+        self.GLOW_COLOR = QColor(255, 255, 255, 36)
+
+    def value(self) -> int:
         return self._val
 
-    def setValue(self, val):
-        self._val = max(self._min, min(self._max, val))
+    def setValue(self, val: int):
+        clamped = max(self._min, min(self._max, int(val)))
+        if clamped == self._val:
+            return
+        self._val = clamped
         self.update()
         self.valueChanged.emit(self._val)
 
-    def setRange(self, min_val, max_val):
+    def setRange(self, min_val: int, max_val: int):
         self._min = min_val
         self._max = max_val
         self._val = max(self._min, min(self._max, self._val))
         self.update()
 
-    def paintEvent(self, e):
+    def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
+
         w = self.width()
         h = self.height()
-        
-        track_y = h / 2 - self.TRACK_H / 2
-        thumb_x = self.THUMB_R + (w - 2 * self.THUMB_R) * (self._val - self._min) / (self._max - self._min)
-        
-        # Draw background track
+        span = self._max - self._min
+        ratio = (self._val - self._min) / span if span > 0 else 0.0
+        ratio = max(0.0, min(1.0, ratio))
+
+        pad = self.THUMB_R + 2
+        track_w = max(1.0, w - 2 * pad)
+        track_y = h / 2.0 - self.TRACK_H / 2.0
+        thumb_x = pad + track_w * ratio
+
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(self.TRACK_COLOR)
-        p.drawRoundedRect(QRectF(self.THUMB_R, track_y, w - 2 * self.THUMB_R, self.TRACK_H), self.TRACK_H/2, self.TRACK_H/2)
-        
-        # Draw fill track
-        p.setBrush(self.FILL_COLOR)
-        p.drawRoundedRect(QRectF(self.THUMB_R, track_y, thumb_x - self.THUMB_R, self.TRACK_H), self.TRACK_H/2, self.TRACK_H/2)
-        
-        # Draw glow if hover
-        if self._hover:
+        p.drawRoundedRect(QRectF(pad, track_y, track_w, self.TRACK_H), self.TRACK_H / 2.0, self.TRACK_H / 2.0)
+
+        fill_w = max(0.0, thumb_x - pad)
+        if fill_w > 0:
+            p.setBrush(self.FILL_COLOR)
+            p.drawRoundedRect(QRectF(pad, track_y, fill_w, self.TRACK_H), self.TRACK_H / 2.0, self.TRACK_H / 2.0)
+
+        if self._hover or self._pressed:
             p.setBrush(self.GLOW_COLOR)
-            p.drawEllipse(QRectF(thumb_x - self.THUMB_R - 4, h / 2 - self.THUMB_R - 4, 
-                                 (self.THUMB_R + 4)*2, (self.THUMB_R + 4)*2))
-                                 
-        # Draw thumb
+            r_glow = self.THUMB_R + 4
+            p.drawEllipse(QRectF(thumb_x - r_glow, h / 2.0 - r_glow, r_glow * 2, r_glow * 2))
+
+        p.setBrush(self.THUMB_RING)
+        r_ring = self.THUMB_R + 1.2
+        p.drawEllipse(QRectF(thumb_x - r_ring, h / 2.0 - r_ring, r_ring * 2, r_ring * 2))
+
         p.setBrush(self.THUMB_COLOR)
-        p.drawEllipse(QRectF(thumb_x - self.THUMB_R, h / 2 - self.THUMB_R, 
-                             self.THUMB_R * 2, self.THUMB_R * 2))
+        p.drawEllipse(QRectF(thumb_x - self.THUMB_R, h / 2.0 - self.THUMB_R, self.THUMB_R * 2, self.THUMB_R * 2))
 
     def enterEvent(self, e):
         self._hover = True
@@ -78,21 +91,29 @@ class SmoothSlider(QWidget):
 
     def mousePressEvent(self, e: QMouseEvent):
         if e.button() == Qt.MouseButton.LeftButton:
+            self._pressed = True
             self._update_val_from_pos(e.position().x())
+            e.accept()
 
     def mouseMoveEvent(self, e: QMouseEvent):
         if e.buttons() & Qt.MouseButton.LeftButton:
             self._update_val_from_pos(e.position().x())
+            e.accept()
 
     def mouseReleaseEvent(self, e: QMouseEvent):
         if e.button() == Qt.MouseButton.LeftButton:
+            self._pressed = False
+            self.update()
             self.sliderReleased.emit()
+            e.accept()
 
-    def _update_val_from_pos(self, x):
-        w = self.width()
-        track_w = w - 2 * self.THUMB_R
-        rel_x = max(0, min(track_w, x - self.THUMB_R))
-        ratio = rel_x / track_w if track_w > 0 else 0
-        val = int(self._min + ratio * (self._max - self._min))
+    def _update_val_from_pos(self, x: float):
+        pad = self.THUMB_R + 2
+        track_w = self.width() - 2 * pad
+        if track_w <= 0:
+            return
+        rel_x = max(0.0, min(float(track_w), x - pad))
+        ratio = rel_x / track_w
+        val = int(round(self._min + ratio * (self._max - self._min)))
         if val != self._val:
             self.setValue(val)
