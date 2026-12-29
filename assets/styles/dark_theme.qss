@@ -74,6 +74,16 @@ QFrame[divider="true"] {
     border: none;
 }
 
+QFrame[card="true"] {
+    background-color: {{bg_elevated}};
+    border: 1px solid {{border_card}};
+    border-radius: {{radius_lg}};
+}
+QFrame[card="true"] .QWidget,
+QFrame[card="true"] QLabel {
+    background-color: transparent;
+}
+
 /* ── 2. Containers & Cards ────────────────────────────────────────────── */
 #ControlWindow {
     background-color: {{bg_base}};
@@ -177,6 +187,12 @@ QPushButton[variant="danger"]:hover {
 }
 QPushButton[variant="danger"]:pressed {
     background-color: {{danger_bg_pressed}};
+}
+
+QPushButton[size="sm"] {
+    padding: 5px 12px;
+    font-size: {{font_size_sm}};
+    border-radius: {{radius_sm}};
 }
 
 QPushButton[variant="tile"] {

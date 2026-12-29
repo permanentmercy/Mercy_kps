@@ -1,7 +1,8 @@
 import os
 from PyQt6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QButtonGroup, QCheckBox, QGroupBox, QListWidget, QListWidgetItem, QFileDialog
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QButtonGroup, QCheckBox, QListWidget, QListWidgetItem,
+    QFileDialog, QScrollArea, QWidget,
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication
@@ -16,16 +17,41 @@ from widgets.frameless_dialog import FramelessDialog
 from widgets.update_dialog import UpdateDialog
 
 
+def _make_divider() -> QFrame:
+    line = QFrame()
+    line.setFrameShape(QFrame.Shape.HLine)
+    set_style_props(line, divider=True)
+    return line
+
+
+def _make_card() -> tuple[QFrame, QVBoxLayout]:
+    card = QFrame()
+    set_style_props(card, card=True)
+    vbox = QVBoxLayout(card)
+    vbox.setContentsMargins(16, 12, 16, 12)
+    vbox.setSpacing(10)
+    return card, vbox
+
+
+def _make_section(title_label: QLabel, card: QFrame) -> QVBoxLayout:
+    box = QVBoxLayout()
+    box.setContentsMargins(0, 0, 0, 0)
+    box.setSpacing(6)
+    box.addWidget(title_label)
+    box.addWidget(card)
+    return box
+
+
 class SettingsDialog(FramelessDialog):
     def __init__(self, control_win, display_win, parent=None):
-        super().__init__(parent, margins=(20, 16, 20, 18), spacing=14, draggable=True)
+        super().__init__(parent, margins=(22, 18, 22, 18), spacing=14, draggable=True)
         self.control_win = control_win
         self.display_win = display_win
         self._update_worker: UpdateCheckWorker | None = None
 
         self.setWindowTitle(Trans.t("settings", "设置"))
-
-        self.resize(500, 640)
+        self.resize(560, 630)
+        self.setMinimumSize(480, 480)
         if parent:
             center = parent.geometry().center()
             sx, sy = clamp_to_screens(
@@ -39,151 +65,195 @@ class SettingsDialog(FramelessDialog):
         layout = self.content_layout
         self.add_dialog_header()
 
-        # 1. Language
-        self.lbl_lang = QLabel()
-        set_style_props(self.lbl_lang, role="section")
-        layout.addWidget(self.lbl_lang)
+        # Scrollable cards area
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        hbox_lang = QHBoxLayout()
-        hbox_lang.setSpacing(8)
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(14)
+
+        config = ConfigManager.load()
+
+        # ── 1. General Card ──────────────────────────────────────────────
+        self.lbl_general = QLabel()
+        set_style_props(self.lbl_general, role="section")
+
+        card_general, vb_general = _make_card()
+
+        # Language row
+        row_lang = QHBoxLayout()
+        row_lang.setSpacing(12)
+        self.lbl_lang = QLabel()
+        set_style_props(self.lbl_lang, role="muted")
+        row_lang.addWidget(self.lbl_lang)
+        row_lang.addStretch()
+
         self.btn_group_lang = QButtonGroup(self)
         self._lang_codes = list(Trans.available_languages())
         current_lang = Trans.get_language()
-
+        hbox_lang = QHBoxLayout()
+        hbox_lang.setSpacing(6)
         for idx, code in enumerate(self._lang_codes):
             meta = Trans.get_locale_meta(code)
             btn = QPushButton(meta.get("native_name", code))
             btn.setCheckable(True)
+            set_style_props(btn, size="sm")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             if code == current_lang:
                 btn.setChecked(True)
             self.btn_group_lang.addButton(btn, idx)
             hbox_lang.addWidget(btn)
-
-        config = ConfigManager.load()
         self.btn_group_lang.idClicked.connect(self._change_language_btn)
-        layout.addLayout(hbox_lang)
+        row_lang.addLayout(hbox_lang)
+        vb_general.addLayout(row_lang)
 
-        # 2. Monitor
+        vb_general.addWidget(_make_divider())
+
+        # Monitor row
+        row_monitor = QHBoxLayout()
+        row_monitor.setSpacing(12)
         self.lbl_monitor = QLabel()
-        set_style_props(self.lbl_monitor, role="section")
-        layout.addWidget(self.lbl_monitor)
+        set_style_props(self.lbl_monitor, role="muted")
+        row_monitor.addWidget(self.lbl_monitor)
+        row_monitor.addStretch()
 
-        hbox_monitor = QHBoxLayout()
-        hbox_monitor.setSpacing(8)
         self.btn_group_monitor = QButtonGroup(self)
         self._monitor_buttons = []
-
+        hbox_monitor = QHBoxLayout()
+        hbox_monitor.setSpacing(6)
         screens = QGuiApplication.screens()
         cur_monitor = config.get("display_window", {}).get("monitor", 0)
         for i, _s in enumerate(screens):
             btn = QPushButton()
             btn.setCheckable(True)
+            set_style_props(btn, size="sm")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             if i == cur_monitor:
                 btn.setChecked(True)
             self.btn_group_monitor.addButton(btn, i)
             self._monitor_buttons.append(btn)
             hbox_monitor.addWidget(btn)
-
         self.btn_group_monitor.idClicked.connect(self._change_monitor)
-        layout.addLayout(hbox_monitor)
+        row_monitor.addLayout(hbox_monitor)
+        vb_general.addLayout(row_monitor)
 
-        # 3. Autostart
+        vb_general.addWidget(_make_divider())
+
+        # Autostart row
         self.chk_autostart = QCheckBox()
         self.chk_autostart.setChecked(config.get("autostart_enabled", False))
         self.chk_autostart.stateChanged.connect(self._toggle_autostart)
-        layout.addWidget(self.chk_autostart)
+        vb_general.addWidget(self.chk_autostart)
 
-        # 4. Associated Startup
-        self.group_associated = QGroupBox()
-        vbox_associated = QVBoxLayout(self.group_associated)
-        vbox_associated.setSpacing(10)
+        body_layout.addLayout(_make_section(self.lbl_general, card_general))
 
+        # ── 2. Associated Startup Card ───────────────────────────────────
+        self.lbl_associated = QLabel()
+        set_style_props(self.lbl_associated, role="section")
+
+        card_assoc, vb_assoc = _make_card()
+
+        row_assoc_hdr = QHBoxLayout()
+        row_assoc_hdr.setSpacing(8)
         self.chk_associated = QCheckBox()
         self.chk_associated.setChecked(config.get("associated_startup_enabled", False))
         self.chk_associated.stateChanged.connect(self._toggle_associated_startup)
-        vbox_associated.addWidget(self.chk_associated)
+        row_assoc_hdr.addWidget(self.chk_associated)
+        row_assoc_hdr.addStretch()
 
-        self.list_apps = QListWidget()
-        self.list_apps.setFixedHeight(120)
-        vbox_associated.addWidget(self.list_apps)
-
-        hbox_btn = QHBoxLayout()
-        hbox_btn.setSpacing(8)
         self.btn_add_app = QPushButton()
+        set_style_props(self.btn_add_app, size="sm")
         self.btn_add_app.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_app.clicked.connect(self._add_associated_app)
-        hbox_btn.addWidget(self.btn_add_app)
+        row_assoc_hdr.addWidget(self.btn_add_app)
 
         self.btn_remove_app = QPushButton()
-        set_style_props(self.btn_remove_app, variant="danger")
+        set_style_props(self.btn_remove_app, variant="danger", size="sm")
         self.btn_remove_app.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_remove_app.clicked.connect(self._remove_associated_app)
-        hbox_btn.addWidget(self.btn_remove_app)
-        vbox_associated.addLayout(hbox_btn)
+        row_assoc_hdr.addWidget(self.btn_remove_app)
+        vb_assoc.addLayout(row_assoc_hdr)
+
+        self.list_apps = QListWidget()
+        self.list_apps.setFixedHeight(92)
+        vb_assoc.addWidget(self.list_apps)
 
         self.app_paths = list(config.get("associated_app_paths", []))
         if not self.app_paths and config.get("associated_app_path"):
             self.app_paths = [config.get("associated_app_path")]
         self._populate_app_list()
-        layout.addWidget(self.group_associated)
+        body_layout.addLayout(_make_section(self.lbl_associated, card_assoc))
 
-        # 5. Software Updates
-        self.group_updates = QGroupBox()
-        vbox_updates = QVBoxLayout(self.group_updates)
-        vbox_updates.setSpacing(8)
+        # ── 3. Software Updates Card ─────────────────────────────────────
+        self.lbl_updates = QLabel()
+        set_style_props(self.lbl_updates, role="section")
+
+        card_updates, vb_updates = _make_card()
 
         self.chk_auto_update = QCheckBox()
         self.chk_auto_update.setChecked(config.get("check_updates_on_startup", True))
         self.chk_auto_update.stateChanged.connect(self._toggle_auto_update)
-        vbox_updates.addWidget(self.chk_auto_update)
+        vb_updates.addWidget(self.chk_auto_update)
 
-        hbox_update = QHBoxLayout()
-        hbox_update.setSpacing(8)
+        vb_updates.addWidget(_make_divider())
+
+        row_update = QHBoxLayout()
+        row_update.setSpacing(12)
         self.lbl_update_status = QLabel(f"v{__version__}")
         set_style_props(self.lbl_update_status, role="muted")
-        hbox_update.addWidget(self.lbl_update_status)
-        hbox_update.addStretch()
+        row_update.addWidget(self.lbl_update_status)
+        row_update.addStretch()
 
         self.btn_check_update = QPushButton()
+        set_style_props(self.btn_check_update, size="sm")
+        self.btn_check_update.setMinimumWidth(88)
         self.btn_check_update.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_check_update.clicked.connect(self._check_for_updates)
-        hbox_update.addWidget(self.btn_check_update)
-        vbox_updates.addLayout(hbox_update)
-        layout.addWidget(self.group_updates)
+        row_update.addWidget(self.btn_check_update)
+        vb_updates.addLayout(row_update)
 
-        layout.addStretch()
+        body_layout.addLayout(_make_section(self.lbl_updates, card_updates))
+        body_layout.addStretch()
 
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+
+        # ── Footer ───────────────────────────────────────────────────────
+        layout.addWidget(_make_divider())
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 2, 0, 0)
         self.lbl_power = QLabel(f"MercyKPS v{__version__} · Monochrome Edition")
-        self.lbl_power.setAlignment(Qt.AlignmentFlag.AlignCenter)
         set_style_props(self.lbl_power, role="subtle")
-        layout.addWidget(self.lbl_power)
+        footer.addWidget(self.lbl_power)
+        footer.addStretch()
 
-        btn_layout = QHBoxLayout()
-        btn_layout.addStretch()
         self.btn_close = QPushButton()
         set_style_props(self.btn_close, variant="primary")
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setMinimumWidth(90)
+        self.btn_close.setMinimumWidth(88)
         self.btn_close.clicked.connect(self.reject)
-        btn_layout.addWidget(self.btn_close)
-        layout.addLayout(btn_layout)
+        footer.addWidget(self.btn_close)
+        layout.addLayout(footer)
 
         self.retranslate_ui()
 
     def retranslate_ui(self):
         self.lbl_title.setText(Trans.t("settings", "设置"))
+        self.lbl_general.setText(Trans.t("general_settings", "常规设置"))
         self.lbl_lang.setText(Trans.t("language", "语言 / Language"))
         self.lbl_monitor.setText(Trans.t("select_monitor", "选择显示器"))
         for i, btn in enumerate(self._monitor_buttons):
             btn.setText(Trans.t("monitor_label", "Monitor {n}").format(n=i + 1))
         self.chk_autostart.setText(Trans.t("enable_autostart", "开机自启"))
-        self.group_associated.setTitle(Trans.t("associated_startup", "关联启动"))
+        self.lbl_associated.setText(Trans.t("associated_startup", "关联启动"))
         self.chk_associated.setText(Trans.t("enable_associated", "启用关联启动"))
         self.btn_add_app.setText(Trans.t("add_app", "添加应用"))
         self.btn_remove_app.setText(Trans.t("remove_selected", "删除选中"))
-        self.group_updates.setTitle(Trans.t("update_section", "软件更新"))
+        self.lbl_updates.setText(Trans.t("update_section", "软件更新"))
         self.chk_auto_update.setText(Trans.t("update_auto_check", "启动时自动检查更新"))
         self.btn_check_update.setText(Trans.t("update_check_btn", "检查更新"))
         self.btn_close.setText(Trans.t("close", "关闭"))
