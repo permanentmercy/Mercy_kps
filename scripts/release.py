@@ -33,6 +33,166 @@ RELEASE_BANNER_URL_TEMPLATE = (
     "https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v{version}/docs/release-banner.png"
 )
 
+PYINSTALLER_EXCLUDES = (
+    # Unused PyQt6 modules
+    "PyQt6.QtBluetooth",
+    "PyQt6.QtDBus",
+    "PyQt6.QtDesigner",
+    "PyQt6.QtHelp",
+    "PyQt6.QtMultimedia",
+    "PyQt6.QtMultimediaWidgets",
+    "PyQt6.QtNfc",
+    "PyQt6.QtOpenGL",
+    "PyQt6.QtOpenGLWidgets",
+    "PyQt6.QtPdf",
+    "PyQt6.QtPdfWidgets",
+    "PyQt6.QtPositioning",
+    "PyQt6.QtPrintSupport",
+    "PyQt6.QtQml",
+    "PyQt6.QtQuick",
+    "PyQt6.QtQuick3D",
+    "PyQt6.QtQuickWidgets",
+    "PyQt6.QtRemoteObjects",
+    "PyQt6.QtSensors",
+    "PyQt6.QtSerialPort",
+    "PyQt6.QtSpatialAudio",
+    "PyQt6.QtSql",
+    "PyQt6.QtTest",
+    "PyQt6.QtTextToSpeech",
+    "PyQt6.QtWebChannel",
+    "PyQt6.QtWebEngineCore",
+    "PyQt6.QtWebEngineQuick",
+    "PyQt6.QtWebEngineWidgets",
+    "PyQt6.QtWebSockets",
+    "PyQt6.QtXml",
+    # Unused stdlib / dev / third-party packages
+    "tkinter",
+    "_tkinter",
+    "unittest",
+    "pydoc",
+    "doctest",
+    "pdb",
+    "test",
+    "lib2to3",
+    "distutils",
+    "setuptools",
+    "pkg_resources",
+    "pip",
+    "wheel",
+    "ensurepip",
+    "PIL",
+    "matplotlib",
+    "scipy",
+    "pandas",
+    "pytest",
+    "ruff",
+    "win32com",
+    "win32api",
+    "win32gui",
+    "win32con",
+    "pywintypes",
+    "pythoncom",
+    "numpy.testing",
+    "numpy.f2py",
+    "numpy.distutils",
+    "numpy.doc",
+)
+
+_PRUNE_DLL_PREFIXES = (
+    "opengl32sw",
+    "d3dcompiler_47",
+    "qt6pdf",
+    "qt6quick",
+    "qt6qml",
+    "qt6opengl",
+    "qt6multimedia",
+    "qt6sql",
+    "qt6web",
+    "qt6dbus",
+    "qt6shadertools",
+    "qt6virtualkeyboard",
+    "qt6designer",
+    "qt6test",
+    "qt6printsupport",
+    "qt6bluetooth",
+    "qt6nfc",
+    "qt6positioning",
+    "qt6sensors",
+    "qt6serialport",
+    "qt6xml",
+)
+
+_KEEP_QT_PLUGIN_DIRS = {"platforms", "styles", "imageformats", "iconengines"}
+_KEEP_QT_IMAGEFORMATS = {"qsvg.dll", "qico.dll"}
+_KEEP_QT_PLATFORMS = {"qwindows.dll"}
+_KEEP_QT_ICONENGINES = {"qsvgicon.dll"}
+_KEEP_QT_TRANSLATIONS = {"qtbase_zh_cn.qm"}
+
+
+def _dir_size_bytes(root: Path) -> int:
+    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+
+
+def prune_pyinstaller_bundle(bundle_dir: Path) -> tuple[int, int]:
+    """Remove unused Qt DLLs, plugins, translations, and dev files from a PyInstaller --onedir bundle."""
+    before = _dir_size_bytes(bundle_dir)
+
+    # 1. Remove heavy unused Qt/OpenGL/D3D DLLs and debug/header artifacts
+    for path in list(bundle_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        lname = path.name.lower()
+        if lname.endswith((".pdb", ".lib", ".a", ".h", ".hpp")):
+            path.unlink(missing_ok=True)
+            continue
+        if lname.endswith(".dll") and any(lname.startswith(pref) for pref in _PRUNE_DLL_PREFIXES):
+            path.unlink(missing_ok=True)
+
+    # 2. Prune Qt6 translations & plugins inside _internal/PyQt6/Qt6 (or PyQt6/Qt6)
+    for qt6_dir in list(bundle_dir.rglob("Qt6")):
+        if not qt6_dir.is_dir():
+            continue
+
+        tr_dir = qt6_dir / "translations"
+        if tr_dir.is_dir():
+            for item in list(tr_dir.iterdir()):
+                if item.is_file() and item.name.lower() not in _KEEP_QT_TRANSLATIONS:
+                    item.unlink(missing_ok=True)
+
+        plugins_dir = qt6_dir / "plugins"
+        if plugins_dir.is_dir():
+            for sub in list(plugins_dir.iterdir()):
+                if not sub.is_dir():
+                    continue
+                sub_name = sub.name.lower()
+                if sub_name not in _KEEP_QT_PLUGIN_DIRS:
+                    shutil.rmtree(sub, ignore_errors=True)
+                    continue
+                if sub_name == "imageformats":
+                    for f in list(sub.iterdir()):
+                        if f.is_file() and f.name.lower() not in _KEEP_QT_IMAGEFORMATS:
+                            f.unlink(missing_ok=True)
+                elif sub_name == "platforms":
+                    for f in list(sub.iterdir()):
+                        if f.is_file() and f.name.lower() not in _KEEP_QT_PLATFORMS:
+                            f.unlink(missing_ok=True)
+                elif sub_name == "iconengines":
+                    for f in list(sub.iterdir()):
+                        if f.is_file() and f.name.lower() not in _KEEP_QT_ICONENGINES:
+                            f.unlink(missing_ok=True)
+
+    # 3. Prune unused numpy dev/test directories
+    for numpy_dir in list(bundle_dir.rglob("numpy")):
+        if not numpy_dir.is_dir():
+            continue
+        for sub_rel in ("tests", "testing", "f2py", "doc", "_core/include", "core/include"):
+            target = numpy_dir / sub_rel
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+
+    after = _dir_size_bytes(bundle_dir)
+    return before, after
+
 
 def release_banner_markdown(version: str) -> str:
     ver = normalize_version(version)
@@ -368,12 +528,18 @@ def cmd_package(args: argparse.Namespace) -> int:
 
     data_sep = ";" if os.name == "nt" else ":"
     icon_file = ROOT / "assets" / "icons" / "mercy_kps.ico"
+    exclude_args: list[str] = []
+    for mod in PYINSTALLER_EXCLUDES:
+        exclude_args.extend(["--exclude-module", mod])
     pyinstaller_cmd = [
         sys.executable,
         "-m",
         "PyInstaller",
         "--noconfirm",
         "--clean",
+        "--noupx",
+        "--optimize",
+        "1",
         "--windowed",
         "--onedir",
         "--name",
@@ -381,6 +547,7 @@ def cmd_package(args: argparse.Namespace) -> int:
         *(["--icon", str(icon_file)] if icon_file.exists() else []),
         "--add-data",
         f"assets{data_sep}assets",
+        *exclude_args,
         "main.py",
     ]
     print("Building standalone portable directory with PyInstaller (--onedir)...")
@@ -391,6 +558,13 @@ def cmd_package(args: argparse.Namespace) -> int:
     exe_path = bundle_dir / exe_name
     if not exe_path.exists():
         raise FileNotFoundError(f"Expected built executable not found: {exe_path}")
+
+    before_b, after_b = prune_pyinstaller_bundle(bundle_dir)
+    saved_mb = (before_b - after_b) / (1024 * 1024)
+    print(
+        f"Pruned bundle: {before_b / (1024 * 1024):.2f} MB -> {after_b / (1024 * 1024):.2f} MB "
+        f"(saved {saved_mb:.2f} MB)"
+    )
 
     zip_name = f"MercyKPS_{ver}_windows_x64_portable.zip"
     zip_path = out_dir / zip_name

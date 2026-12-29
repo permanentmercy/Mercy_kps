@@ -89,6 +89,49 @@ class ReleaseScriptTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release.verify_sha256sums(root)
 
+    def test_prune_pyinstaller_bundle_removes_bloat_and_keeps_required_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "MercyKPS"
+            qt6 = bundle / "_internal" / "PyQt6" / "Qt6"
+            (qt6 / "bin").mkdir(parents=True)
+            (qt6 / "translations").mkdir(parents=True)
+            (qt6 / "plugins" / "platforms").mkdir(parents=True)
+            (qt6 / "plugins" / "imageformats").mkdir(parents=True)
+            (qt6 / "plugins" / "iconengines").mkdir(parents=True)
+            (qt6 / "plugins" / "sqldrivers").mkdir(parents=True)
+            (bundle / "_internal" / "numpy" / "tests").mkdir(parents=True)
+
+            # Files that MUST be kept
+            keep = [
+                bundle / "MercyKPS.exe",
+                qt6 / "bin" / "Qt6Core.dll",
+                qt6 / "translations" / "qtbase_zh_CN.qm",
+                qt6 / "plugins" / "platforms" / "qwindows.dll",
+                qt6 / "plugins" / "imageformats" / "qsvg.dll",
+                qt6 / "plugins" / "imageformats" / "qico.dll",
+                qt6 / "plugins" / "iconengines" / "qsvgicon.dll",
+            ]
+            # Files that MUST be pruned
+            drop = [
+                qt6 / "bin" / "opengl32sw.dll",
+                qt6 / "bin" / "d3dcompiler_47.dll",
+                qt6 / "bin" / "Qt6Pdf.dll",
+                qt6 / "translations" / "qtbase_fr.qm",
+                qt6 / "plugins" / "platforms" / "qoffscreen.dll",
+                qt6 / "plugins" / "imageformats" / "qtiff.dll",
+                qt6 / "plugins" / "sqldrivers" / "qsqlite.dll",
+                bundle / "_internal" / "numpy" / "tests" / "test_dummy.py",
+            ]
+            for f in keep + drop:
+                f.write_bytes(b"x" * 1024)
+
+            before, after = release.prune_pyinstaller_bundle(bundle)
+            self.assertGreater(before, after)
+            for f in keep:
+                self.assertTrue(f.exists(), f"Expected required file to remain: {f}")
+            for f in drop:
+                self.assertFalse(f.exists(), f"Expected bloat file to be pruned: {f}")
+
 
 if __name__ == "__main__":
     unittest.main()
