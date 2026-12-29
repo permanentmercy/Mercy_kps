@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-30
+
+![MercyKPS v3.0.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v3.0.0/docs/release-banner.png)
+
+纯原生 C++20 重构版本：零外部依赖、0.55 MB 单文件体积，完整复刻 Monochrome OLED 可视化编辑器与 WASAPI 实时频谱。
+
+### 新增
+
+- **纯原生 C++20 引擎 (`native/`)**：基于 Win32 API、GDI+、WASAPI Loopback 与静态 CRT（`/MT`）重构，单文件可执行程序仅约 **0.55 MB**（便携 ZIP 约 **0.30 MB**），零外部运行时依赖。
+- **Monochrome OLED 可视化编辑器与无边框弹窗**：完整复刻 44px 标题栏、左侧设置栏、1:1 网格画布（多选、框选、拖拽、格式刷、撤销/重做、复制/粘贴、方向键微调）与右侧属性检查器，以及添加按键、应用设置（语言/显示器/开机自启）和配置方案管理（切换/新建/导入/导出/删除）弹窗。
+- **原生 60 FPS 音频 / KPS 频谱引擎**：内置纯 C++ WASAPI Loopback 系统音频采集、1024 点基 2 FFT、CAVA 自动增益、Monstercat 空间平滑与峰值浮标。
+- **原生核心单元测试与 CI 门禁**：新增 `MercyKPS_Tests`（CTest）覆盖配置序列化、布局计算、统计引擎、键雨物理、多语言与轮转日志，并在 GitHub Actions CI/Release 中强制校验 `< 5 MB` 体积预算。
+
+### 优化
+
+- **极致体积压缩**：Windows 发布包体积从 38.1 MB 降至 **< 1 MB**（便携 ZIP 约 0.30 MB，安装包约 1 MB 级），体积缩减超过 **98%**。
+- **配置完全兼容**：无缝读取现有 `setting.json` 与 `settings/*.json` 配置方案，支持键盘与鼠标五键、Peak KPS、BPM、上下双向键雨及一键锁定鼠标穿透。
+
 ## [2.4.2] - 2026-12-30
 
 ![MercyKPS v2.4.2](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v2.4.2/docs/release-banner.png)
