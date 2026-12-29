@@ -13,7 +13,7 @@ from widgets.add_key_dialog import AddKeyDialog
 from widgets.toast import Toast
 from core.config_manager import ConfigManager
 from core.coordinate_utils import get_canvas_cell_size
-from core.window_utils import clamp_to_screens, enable_win32_taskbar_minimize
+from core.window_utils import clamp_to_screens, enable_win32_taskbar_minimize, enable_win32_dwm_rounded_corners
 from core.undo_manager import UndoManager
 from core.events import events
 from core.i18n import Trans
@@ -31,10 +31,9 @@ class ControlWindow(QWidget):
 
         self.setObjectName("ControlWindow")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setStyleSheet("#ControlWindow { background: transparent; }")
 
         enable_win32_taskbar_minimize(self)
+        enable_win32_dwm_rounded_corners(self)
 
         cw_cfg = self._config.get("control_window", {})
         w = max(720, cw_cfg.get("width", 1040))
@@ -64,13 +63,6 @@ class ControlWindow(QWidget):
 
         self.container = QFrame(self)
         self.container.setObjectName("MainWindowContainer")
-        self.container.setStyleSheet("""
-            QFrame#MainWindowContainer {
-                background-color: #09090B;
-                border: 1px solid #222226;
-                border-radius: 12px;
-            }
-        """)
         outer_layout.addWidget(self.container)
 
         main_layout = QVBoxLayout(self.container)
@@ -87,22 +79,9 @@ class ControlWindow(QWidget):
         # Main Splitter
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setStyleSheet("""
-            QSplitter::handle {
-                background-color: transparent;
-                width: 12px;
-            }
-        """)
 
         splitter_wrapper = QWidget()
         splitter_wrapper.setObjectName("SplitterWrapper")
-        splitter_wrapper.setStyleSheet("""
-            QWidget#SplitterWrapper {
-                background-color: #09090B;
-                border-bottom-left-radius: 12px;
-                border-bottom-right-radius: 12px;
-            }
-        """)
         splitter_layout = QVBoxLayout(splitter_wrapper)
         splitter_layout.setContentsMargins(14, 12, 14, 14)
         splitter_layout.addWidget(self.splitter)

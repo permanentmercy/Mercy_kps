@@ -4,6 +4,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QKeyEvent
 from core.i18n import Trans
+from core.theme import set_style_props
+from core.window_utils import enable_win32_dwm_rounded_corners
 
 
 class AddKeyDialog(QDialog):
@@ -13,68 +15,16 @@ class AddKeyDialog(QDialog):
         self.selected_key_type = "normal"
 
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setModal(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedWidth(440)
-
-        self.setStyleSheet("""
-            QDialog { background-color: transparent; }
-            #AddKeyBg {
-                background-color: #111114;
-                border: 1px solid #27272A;
-                border-radius: 14px;
-            }
-            QLabel#lbl_prompt {
-                color: #FAFAFA;
-                font-size: 15px;
-                font-weight: 600;
-            }
-            QLabel#lbl_esc_hint {
-                color: #71717A;
-                font-size: 11px;
-            }
-            QLabel#lbl_special {
-                color: #A1A1AA;
-                font-size: 12px;
-            }
-            QPushButton.specialBtn {
-                background-color: #18181B;
-                border: 1px solid #27272A;
-                border-radius: 8px;
-                color: #E4E4E7;
-                padding: 10px 12px;
-                font-size: 12px;
-                font-weight: 500;
-            }
-            QPushButton.specialBtn:hover {
-                background-color: #222226;
-                border-color: #FAFAFA;
-                color: #FFFFFF;
-            }
-            QPushButton.specialBtn:pressed {
-                background-color: #09090B;
-            }
-            QPushButton#btn_dlg_close {
-                background-color: transparent;
-                border: none;
-                border-radius: 6px;
-                color: #71717A;
-                font-size: 16px;
-                font-weight: 600;
-                padding: 0;
-            }
-            QPushButton#btn_dlg_close:hover {
-                background-color: #27272A;
-                color: #FAFAFA;
-            }
-        """)
+        enable_win32_dwm_rounded_corners(self)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
         bg = QWidget(self)
-        bg.setObjectName("AddKeyBg")
+        set_style_props(bg, dialogBg=True)
         outer.addWidget(bg)
 
         layout = QVBoxLayout(bg)
@@ -86,7 +36,7 @@ class AddKeyDialog(QDialog):
         top_row.setContentsMargins(0, 0, 0, 0)
         top_row.addStretch()
         btn_close = QPushButton("×")
-        btn_close.setObjectName("btn_dlg_close")
+        set_style_props(btn_close, variant="icon-close")
         btn_close.setFixedSize(26, 26)
         btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -96,22 +46,22 @@ class AddKeyDialog(QDialog):
 
         # Prompt badge
         self.lbl_prompt = QLabel()
-        self.lbl_prompt.setObjectName("lbl_prompt")
+        set_style_props(self.lbl_prompt, role="prompt")
         self.lbl_prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_prompt)
 
         self.lbl_esc = QLabel()
-        self.lbl_esc.setObjectName("lbl_esc_hint")
+        set_style_props(self.lbl_esc, role="dim")
         self.lbl_esc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_esc)
 
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet("background-color: #222226; max-height: 1px; border: none;")
+        set_style_props(line, divider=True)
         layout.addWidget(line)
 
         self.lbl_special_prompt = QLabel()
-        self.lbl_special_prompt.setObjectName("lbl_special")
+        set_style_props(self.lbl_special_prompt, role="muted")
         self.lbl_special_prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_special_prompt)
 
@@ -119,28 +69,28 @@ class AddKeyDialog(QDialog):
         grid.setSpacing(8)
 
         self.btn_kps = QPushButton()
-        self.btn_kps.setProperty("class", "specialBtn")
+        set_style_props(self.btn_kps, variant="tile")
         self.btn_kps.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_kps.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_kps.clicked.connect(lambda: self._select_special("kps"))
         grid.addWidget(self.btn_kps, 0, 0)
 
         self.btn_total = QPushButton()
-        self.btn_total.setProperty("class", "specialBtn")
+        set_style_props(self.btn_total, variant="tile")
         self.btn_total.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_total.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_total.clicked.connect(lambda: self._select_special("total_clicks"))
         grid.addWidget(self.btn_total, 0, 1)
 
         self.btn_active = QPushButton()
-        self.btn_active.setProperty("class", "specialBtn")
+        set_style_props(self.btn_active, variant="tile")
         self.btn_active.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_active.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_active.clicked.connect(lambda: self._select_special("active_keys_count"))
         grid.addWidget(self.btn_active, 1, 0)
 
         self.btn_visualizer = QPushButton()
-        self.btn_visualizer.setProperty("class", "specialBtn")
+        set_style_props(self.btn_visualizer, variant="tile")
         self.btn_visualizer.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_visualizer.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_visualizer.clicked.connect(lambda: self._select_special("kps_visualizer"))

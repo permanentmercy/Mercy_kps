@@ -7,6 +7,7 @@ from core.config_manager import ConfigManager
 from core.coordinate_utils import get_canvas_cell_size, key_canvas_rect
 from core.events import events
 from core.i18n import Trans
+from core.theme import Theme
 
 
 class GridCanvas(QWidget):
@@ -19,13 +20,7 @@ class GridCanvas(QWidget):
         self._config = ConfigManager.load()
 
         self.setObjectName("GridCanvas")
-        self.setStyleSheet("""
-            QWidget#GridCanvas {
-                background-color: #0C0C0F;
-                border: 1px solid #222226;
-                border-radius: 10px;
-            }
-        """)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.format_painter_style = None
@@ -245,7 +240,7 @@ class GridCanvas(QWidget):
 
         # Empty canvas hint
         if not self._key_widgets:
-            p.setPen(QColor("#52525B"))
+            p.setPen(Theme.qcolor("text_subtle"))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, Trans.t("edit_hint"))
 
         # Monochrome white selection marquee

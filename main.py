@@ -5,7 +5,8 @@ from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QFont, QGuiApplication
 
-from core.paths import get_app_dir, get_resource_path, get_data_path
+from core.paths import get_app_dir, get_data_path
+from core.theme import Theme
 from core.config_manager import ConfigManager
 from core.key_listener import KeyListener
 from core.process_monitor import ProcessMonitor
@@ -47,22 +48,12 @@ def main():
 
     sys.excepthook = excepthook
 
-    # Use FreeType font engine on Windows for crisp dark-theme antialiasing (no ClearType fringing)
-    if sys.platform == "win32" and "QT_QPA_PLATFORM" not in os.environ:
-        os.environ["QT_QPA_PLATFORM"] = "windows:fontengine=freetype"
-
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-
-    # Configure smooth anti-aliased global font (PreferNoHinting avoids jagged GDI stem snapping)
-    app_font = QFont("Microsoft YaHei UI", 10)
-    app_font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-    app_font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
-    app.setFont(app_font)
 
     if sys.platform == "win32":
         try:
@@ -72,10 +63,7 @@ def main():
             pass
 
     app.setWindowIcon(_build_app_icon())
-
-    style_path = get_resource_path("assets/styles/dark_theme.qss")
-    if style_path.exists():
-        app.setStyleSheet(style_path.read_text(encoding="utf-8"))
+    Theme.apply(app)
 
     config = ConfigManager.load()
 

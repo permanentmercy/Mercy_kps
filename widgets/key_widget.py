@@ -278,7 +278,7 @@ class KeyWidget(QWidget):
         font = QFont("Segoe UI", font_size)
         font.setBold(self.cfg.get("font_bold", True))
         font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
         p.setFont(font)
 
         global_cfg = ConfigManager.load().get("display_window", {})
@@ -508,7 +508,7 @@ class KeyWidget(QWidget):
             font = QFont("Segoe UI", fs)
             font.setBold(self.cfg.get("font_bold", True))
             font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-            font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+            font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
             p.setFont(font)
             toy = self.cfg.get("text_offset_y", 0)
             if self.is_preview:

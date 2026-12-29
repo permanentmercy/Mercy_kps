@@ -5,7 +5,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor, QLinearGradient, QPen, QFont, QMouseEvent
 from core.i18n import Trans
-from core.window_utils import clamp_to_screens
+from core.theme import Theme, set_style_props
+from core.window_utils import clamp_to_screens, enable_win32_dwm_rounded_corners
 
 
 class SVSquare(QWidget):
@@ -228,76 +229,12 @@ PRESETS = [
     [240, 240, 245, 60], [255, 255, 255, 160], [108, 99, 255, 160], [0, 0, 0, 120],
 ]
 
-DIALOG_STYLE = """
-QDialog { background-color: transparent; }
-#PickerBg {
-    background-color: #111114;
-    border: 1px solid #27272A;
-    border-radius: 14px;
-}
-QLabel {
-    color: #A1A1AA;
-    font-size: 12px;
-    background: transparent;
-}
-QSpinBox {
-    background-color: #09090B;
-    border: 1px solid #27272A;
-    border-radius: 6px;
-    color: #FAFAFA;
-    padding: 4px 6px;
-    font-size: 12px;
-    min-width: 50px;
-}
-QSpinBox:focus { border-color: #FAFAFA; }
-QSpinBox::up-button, QSpinBox::down-button { width: 0px; }
-QLineEdit {
-    background-color: #09090B;
-    border: 1px solid #27272A;
-    border-radius: 6px;
-    color: #FAFAFA;
-    padding: 4px 8px;
-    font-size: 12px;
-    font-family: Consolas, monospace;
-}
-QLineEdit:focus { border-color: #FAFAFA; }
-QPushButton#btn_ok {
-    background-color: #FAFAFA;
-    border: none;
-    border-radius: 8px;
-    color: #09090B;
-    padding: 7px 20px;
-    font-size: 12px;
-    font-weight: 700;
-}
-QPushButton#btn_ok:hover { background-color: #E4E4E7; }
-QPushButton#btn_cancel {
-    background-color: #18181B;
-    border: 1px solid #27272A;
-    border-radius: 8px;
-    color: #D4D4D8;
-    padding: 7px 18px;
-    font-size: 12px;
-}
-QPushButton#btn_cancel:hover { background-color: #222226; border-color: #52525B; }
-QPushButton#btn_dlg_close {
-    background-color: transparent;
-    border: none;
-    border-radius: 6px;
-    color: #71717A;
-    font-size: 16px;
-    padding: 0;
-}
-QPushButton#btn_dlg_close:hover { background-color: #27272A; color: #FAFAFA; }
-"""
-
 
 class ColorPickerDialog(QDialog):
     def __init__(self, initial_rgba=None, parent=None):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setStyleSheet(DIALOG_STYLE)
+        enable_win32_dwm_rounded_corners(self)
 
         rgba = initial_rgba or [255, 255, 255, 255]
         if len(rgba) == 3:
@@ -365,7 +302,7 @@ class ColorPickerDialog(QDialog):
         outer.setContentsMargins(0, 0, 0, 0)
 
         bg = QWidget()
-        bg.setObjectName("PickerBg")
+        set_style_props(bg, dialogBg=True)
         outer.addWidget(bg)
 
         root = QVBoxLayout(bg)
@@ -376,12 +313,12 @@ class ColorPickerDialog(QDialog):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         self.lbl_title = QLabel(Trans.t("select_color", "选择颜色"))
-        self.lbl_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #FAFAFA;")
+        set_style_props(self.lbl_title, role="title")
         self.lbl_title.setCursor(Qt.CursorShape.SizeAllCursor)
         header.addWidget(self.lbl_title)
         header.addStretch()
         btn_x = QPushButton("×")
-        btn_x.setObjectName("btn_dlg_close")
+        set_style_props(btn_x, variant="icon-close")
         btn_x.setFixedSize(26, 26)
         btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_x.clicked.connect(self.reject)
@@ -434,6 +371,7 @@ class ColorPickerDialog(QDialog):
         hex_row.setSpacing(8)
         hex_row.addWidget(QLabel("#"))
         self.edit_hex = QLineEdit()
+        set_style_props(self.edit_hex, mono=True)
         self.edit_hex.setPlaceholderText("RRGGBBAA")
         self.edit_hex.setMaxLength(8)
         self.edit_hex.editingFinished.connect(self._on_hex_changed)
@@ -441,7 +379,7 @@ class ColorPickerDialog(QDialog):
         root.addLayout(hex_row)
 
         self.lbl_palette = QLabel(Trans.t("color_presets", "快捷预设"))
-        self.lbl_palette.setStyleSheet("color: #71717A; font-size: 11px;")
+        set_style_props(self.lbl_palette, role="dim")
         root.addWidget(self.lbl_palette)
 
         palette_grid = QGridLayout()
@@ -455,12 +393,11 @@ class ColorPickerDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         btn_cancel = QPushButton(Trans.t("cancel", "取消"))
-        btn_cancel.setObjectName("btn_cancel")
         btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.clicked.connect(self.reject)
         btn_row.addWidget(btn_cancel)
         btn_ok = QPushButton(Trans.t("ok", "确定"))
-        btn_ok.setObjectName("btn_ok")
+        set_style_props(btn_ok, variant="primary")
         btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_ok.clicked.connect(self.accept)
         btn_row.addWidget(btn_ok)
@@ -586,5 +523,5 @@ class _PresetSwatch(QWidget):
                 c = QColor(72, 72, 76) if (row // cell + col // cell) % 2 == 0 else QColor(42, 42, 46)
                 p.fillRect(col, row, cell, cell, c)
         p.setBrush(QColor(*self.rgba))
-        p.setPen(QPen(QColor("#FAFAFA") if self._hover else QColor("#3F3F46"), 1.3))
+        p.setPen(QPen(Theme.qcolor("border_focus") if self._hover else Theme.qcolor("border_strong"), 1.3))
         p.drawRoundedRect(1, 1, w - 2, h - 2, 4, 4)

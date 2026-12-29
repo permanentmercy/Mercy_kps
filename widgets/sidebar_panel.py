@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, pyqtSignal
 from widgets.smooth_slider import SmoothSlider
 from core.i18n import Trans
+from core.theme import set_style_props
 
 
 class SidebarPanel(QScrollArea):
@@ -24,12 +25,6 @@ class SidebarPanel(QScrollArea):
         self.setWidgetResizable(True)
         self.setMinimumWidth(240)
         self.setMaximumWidth(360)
-        self.setStyleSheet("""
-            SidebarPanel QGroupBox {
-                margin-top: 0px;
-                padding: 12px;
-            }
-        """)
 
         content = QWidget()
         layout = QVBoxLayout(content)
@@ -114,7 +109,7 @@ class SidebarPanel(QScrollArea):
 
         # ── Action Buttons ─────────────────────────────────────
         self.btn_add_key = QPushButton()
-        self.btn_add_key.setProperty("primary", True)
+        set_style_props(self.btn_add_key, variant="primary")
         self.btn_add_key.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_key.setMinimumHeight(38)
         self.btn_add_key.clicked.connect(self.add_key_clicked.emit)
@@ -133,11 +128,11 @@ class SidebarPanel(QScrollArea):
         row = QHBoxLayout()
         row.setContentsMargins(0, 2, 0, 0)
         lbl = QLabel()
-        lbl.setProperty("muted", True)
+        set_style_props(lbl, role="muted")
         row.addWidget(lbl)
         row.addStretch()
         val_lbl = QLabel(str(default_v))
-        val_lbl.setStyleSheet("color: #FAFAFA; font-size: 12px; font-weight: 600;")
+        set_style_props(val_lbl, role="value")
         row.addWidget(val_lbl)
         parent_layout.addLayout(row)
 

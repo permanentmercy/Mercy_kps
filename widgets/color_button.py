@@ -1,6 +1,7 @@
 from PyQt6.QtWidgets import QPushButton, QSizePolicy
 from PyQt6.QtGui import QColor, QPainter, QFont, QPen, QPainterPath
 from PyQt6.QtCore import pyqtSignal, Qt, QRectF
+from core.theme import Theme, set_style_props
 
 
 class ColorButton(QPushButton):
@@ -12,7 +13,7 @@ class ColorButton(QPushButton):
         self.setMinimumWidth(100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet("background-color: transparent; border: none;")
+        set_style_props(self, variant="color-swatch")
         self._color = [255, 255, 255, 255]
         self._hover = False
         self.set_color(color_rgba or [255, 255, 255, 255])
@@ -59,9 +60,9 @@ class ColorButton(QPushButton):
         radius = 7
 
         # Monochrome OLED Border
-        border_color = QColor("#FAFAFA") if self._hover else QColor("#27272A")
+        border_color = Theme.qcolor("border_focus") if self._hover else Theme.qcolor("border_default")
         p.setPen(QPen(border_color, 1.2))
-        p.setBrush(QColor("#09090B"))
+        p.setBrush(Theme.qcolor("bg_base"))
         p.drawRoundedRect(QRectF(0.6, 0.6, w - 1.2, h - 1.2), radius, radius)
 
         # Clip left swatch to rounded left corners
@@ -82,15 +83,15 @@ class ColorButton(QPushButton):
         p.fillRect(1, 1, swatch_w, h - 2, QColor(*self._color))
         p.restore()
 
-        p.setPen(QPen(QColor("#27272A"), 1))
+        p.setPen(QPen(Theme.qcolor("border_default"), 1))
         p.drawLine(swatch_w, 2, swatch_w, h - 2)
 
         r, g, b, a = self._color
         text = f"#{r:02X}{g:02X}{b:02X} · {int(round(a / 255.0 * 100))}%"
         font = QFont("Consolas", 9) if QFont("Consolas").exactMatch() else QFont("monospace", 9)
         font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
         p.setFont(font)
-        p.setPen(QColor("#E4E4E7") if self._hover else QColor("#A1A1AA"))
+        p.setPen(Theme.qcolor("text_secondary") if self._hover else Theme.qcolor("text_muted"))
         text_rect = QRectF(swatch_w + 10, 0, w - swatch_w - 12, h)
         p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)

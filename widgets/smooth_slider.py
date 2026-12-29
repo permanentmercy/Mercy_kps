@@ -1,6 +1,7 @@
 from PyQt6.QtWidgets import QWidget
 from PyQt6.QtGui import QPainter, QColor, QMouseEvent
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF
+from core.theme import Theme
 
 
 class SmoothSlider(QWidget):
@@ -20,10 +21,10 @@ class SmoothSlider(QWidget):
         # Monochrome OLED style constants
         self.TRACK_H = 4
         self.THUMB_R = 7
-        self.TRACK_COLOR = QColor("#27272A")
-        self.FILL_COLOR = QColor("#FAFAFA")
+        self.TRACK_COLOR = Theme.qcolor("border_default")
+        self.FILL_COLOR = Theme.qcolor("accent")
         self.THUMB_COLOR = QColor("#FFFFFF")
-        self.THUMB_RING = QColor("#09090B")
+        self.THUMB_RING = Theme.qcolor("bg_base")
         self.GLOW_COLOR = QColor(255, 255, 255, 36)
 
     def value(self) -> int:

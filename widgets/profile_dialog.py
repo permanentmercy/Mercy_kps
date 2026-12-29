@@ -10,7 +10,8 @@ from PyQt6.QtGui import QColor, QFont, QGuiApplication
 from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
-from core.window_utils import clamp_to_screens
+from core.theme import Theme, set_style_props
+from core.window_utils import clamp_to_screens, enable_win32_dwm_rounded_corners
 from widgets.toast import Toast
 
 
@@ -20,33 +21,14 @@ class _ConfirmDialog(QDialog):
     def __init__(self, title: str, message: str, confirm_text: str, cancel_text: str, parent=None):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setModal(True)
         self.setFixedWidth(360)
-        self.setStyleSheet("""
-            QDialog { background: transparent; }
-            #ConfirmBg {
-                background-color: #141417;
-                border: 1px solid #3F3F46;
-                border-radius: 12px;
-            }
-            QLabel#lbl_title { color: #FAFAFA; font-size: 14px; font-weight: 700; }
-            QLabel#lbl_msg { color: #A1A1AA; font-size: 13px; }
-            QPushButton#btn_cancel {
-                background-color: #18181B; border: 1px solid #27272A;
-                border-radius: 8px; color: #D4D4D8; padding: 7px 16px;
-            }
-            QPushButton#btn_cancel:hover { background-color: #222226; border-color: #52525B; }
-            QPushButton#btn_confirm {
-                background-color: #241214; border: 1px solid #EF4444;
-                border-radius: 8px; color: #FCA5A5; padding: 7px 18px; font-weight: 600;
-            }
-            QPushButton#btn_confirm:hover { background-color: #3B1518; color: #FFFFFF; }
-        """)
+        enable_win32_dwm_rounded_corners(self)
+
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         bg = QWidget(self)
-        bg.setObjectName("ConfirmBg")
+        set_style_props(bg, dialogBg=True)
         outer.addWidget(bg)
 
         layout = QVBoxLayout(bg)
@@ -54,24 +36,23 @@ class _ConfirmDialog(QDialog):
         layout.setSpacing(12)
 
         lbl_t = QLabel(title)
-        lbl_t.setObjectName("lbl_title")
+        set_style_props(lbl_t, role="title")
         layout.addWidget(lbl_t)
 
         lbl_m = QLabel(message)
-        lbl_m.setObjectName("lbl_msg")
+        set_style_props(lbl_m, role="muted")
         lbl_m.setWordWrap(True)
         layout.addWidget(lbl_m)
 
         row = QHBoxLayout()
         row.addStretch()
         btn_c = QPushButton(cancel_text)
-        btn_c.setObjectName("btn_cancel")
         btn_c.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_c.clicked.connect(self.reject)
         row.addWidget(btn_c)
 
         btn_ok = QPushButton(confirm_text)
-        btn_ok.setObjectName("btn_confirm")
+        set_style_props(btn_ok, variant="danger")
         btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_ok.clicked.connect(self.accept)
         row.addWidget(btn_ok)
@@ -84,55 +65,7 @@ class ProfileSelectionDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(Trans.t("select_profile", "配置文件管理"))
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-
-        self.setStyleSheet("""
-            QDialog { background-color: transparent; }
-            #DialogBg {
-                background-color: #111114;
-                border: 1px solid #27272A;
-                border-radius: 14px;
-            }
-            QListWidget {
-                background-color: #09090B;
-                border: 1px solid #1E1E22;
-                border-radius: 10px;
-                color: #E4E4E7;
-                padding: 6px;
-                outline: none;
-            }
-            QListWidget::item {
-                background-color: #111114;
-                border: 1px solid #1E1E22;
-                border-radius: 8px;
-                padding: 10px 12px;
-                margin-bottom: 5px;
-                color: #A1A1AA;
-                outline: none;
-            }
-            QListWidget::item:hover {
-                background-color: #18181B;
-                border-color: #3F3F46;
-                color: #FAFAFA;
-            }
-            QListWidget::item:selected {
-                background-color: #222226;
-                border: 1px solid #FAFAFA;
-                color: #FFFFFF;
-            }
-            QPushButton#btn_dlg_close {
-                background-color: transparent;
-                border: none;
-                border-radius: 6px;
-                color: #71717A;
-                font-size: 16px;
-                padding: 0;
-            }
-            QPushButton#btn_dlg_close:hover {
-                background-color: #27272A;
-                color: #FAFAFA;
-            }
-        """)
+        enable_win32_dwm_rounded_corners(self)
 
         self._config = ConfigManager.load()
         pd_cfg = self._config.get("profile_dialog", {})
@@ -163,7 +96,7 @@ class ProfileSelectionDialog(QDialog):
         outer_layout.setContentsMargins(0, 0, 0, 0)
 
         self.main_wrapper = QWidget(self)
-        self.main_wrapper.setObjectName("DialogBg")
+        set_style_props(self.main_wrapper, dialogBg=True)
         outer_layout.addWidget(self.main_wrapper)
 
         layout = QVBoxLayout(self.main_wrapper)
@@ -174,11 +107,11 @@ class ProfileSelectionDialog(QDialog):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         self.lbl_title = QLabel(Trans.t("select_profile", "配置文件管理"))
-        self.lbl_title.setStyleSheet("font-size: 15px; font-weight: 700; color: #FAFAFA;")
+        set_style_props(self.lbl_title, role="title")
         header.addWidget(self.lbl_title)
         header.addStretch()
         btn_x = QPushButton("×")
-        btn_x.setObjectName("btn_dlg_close")
+        set_style_props(btn_x, variant="icon-close")
         btn_x.setFixedSize(26, 26)
         btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_x.clicked.connect(self.reject)
@@ -187,6 +120,7 @@ class ProfileSelectionDialog(QDialog):
 
         # List
         self.list_widget = QListWidget()
+        set_style_props(self.list_widget, variant="cards")
         self.list_widget.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.list_widget.itemDoubleClicked.connect(self._on_item_double_clicked)
         self.list_widget.itemChanged.connect(self._on_item_changed)
@@ -199,7 +133,7 @@ class ProfileSelectionDialog(QDialog):
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
         btn_close = QPushButton(Trans.t("close", "关闭"))
-        btn_close.setProperty("primary", True)
+        set_style_props(btn_close, variant="primary")
         btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_close.setMinimumWidth(90)
         btn_close.clicked.connect(self.reject)
@@ -392,7 +326,7 @@ class ProfileSelectionDialog(QDialog):
         font_create = QFont()
         font_create.setBold(True)
         item_create.setFont(font_create)
-        item_create.setForeground(QColor("#D4D4D8"))
+        item_create.setForeground(Theme.qcolor("text_soft"))
         self.list_widget.addItem(item_create)
 
         current_profile = ConfigManager.resolve_profile_path(ConfigManager.load().get("last_profile", ""))

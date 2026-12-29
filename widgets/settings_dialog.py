@@ -8,7 +8,8 @@ from PyQt6.QtGui import QGuiApplication
 from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
-from core.window_utils import clamp_to_screens
+from core.theme import set_style_props
+from core.window_utils import clamp_to_screens, enable_win32_dwm_rounded_corners
 
 
 class SettingsDialog(QDialog):
@@ -20,52 +21,7 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle(Trans.t("settings", "设置"))
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-
-        self.setStyleSheet("""
-            QDialog { background-color: transparent; }
-            #DialogBg {
-                background-color: #111114;
-                border: 1px solid #27272A;
-                border-radius: 14px;
-            }
-            #DialogBg QGroupBox::title {
-                background-color: #111114;
-            }
-            QLabel#lbl_title {
-                font-size: 15px;
-                font-weight: 700;
-                color: #FAFAFA;
-            }
-            QLabel.sectionLbl {
-                color: #A1A1AA;
-                font-size: 12px;
-                font-weight: 600;
-            }
-            QListWidget {
-                background-color: #09090B;
-                border: 1px solid #222226;
-                border-radius: 8px;
-                color: #E4E4E7;
-                padding: 4px;
-                outline: none;
-            }
-            QListWidget::item {
-                border-radius: 5px;
-                padding: 6px 10px;
-            }
-            QListWidget::item:hover { background-color: #18181B; }
-            QListWidget::item:selected { background-color: #FAFAFA; color: #09090B; }
-            QPushButton#btn_dlg_close {
-                background-color: transparent;
-                border: none;
-                border-radius: 6px;
-                color: #71717A;
-                font-size: 16px;
-                padding: 0;
-            }
-            QPushButton#btn_dlg_close:hover { background-color: #27272A; color: #FAFAFA; }
-        """)
+        enable_win32_dwm_rounded_corners(self)
 
         self.resize(500, 580)
         if parent:
@@ -86,7 +42,7 @@ class SettingsDialog(QDialog):
         outer_layout.setContentsMargins(0, 0, 0, 0)
 
         self.main_wrapper = QWidget(self)
-        self.main_wrapper.setObjectName("DialogBg")
+        set_style_props(self.main_wrapper, dialogBg=True)
         outer_layout.addWidget(self.main_wrapper)
 
         layout = QVBoxLayout(self.main_wrapper)
@@ -97,11 +53,11 @@ class SettingsDialog(QDialog):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         self.lbl_title = QLabel()
-        self.lbl_title.setObjectName("lbl_title")
+        set_style_props(self.lbl_title, role="title")
         header.addWidget(self.lbl_title)
         header.addStretch()
         btn_x = QPushButton("×")
-        btn_x.setObjectName("btn_dlg_close")
+        set_style_props(btn_x, variant="icon-close")
         btn_x.setFixedSize(26, 26)
         btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_x.clicked.connect(self.reject)
@@ -110,7 +66,7 @@ class SettingsDialog(QDialog):
 
         # 1. Language
         self.lbl_lang = QLabel()
-        self.lbl_lang.setProperty("class", "sectionLbl")
+        set_style_props(self.lbl_lang, role="section")
         layout.addWidget(self.lbl_lang)
 
         hbox_lang = QHBoxLayout()
@@ -136,7 +92,7 @@ class SettingsDialog(QDialog):
 
         # 2. Monitor
         self.lbl_monitor = QLabel()
-        self.lbl_monitor.setProperty("class", "sectionLbl")
+        set_style_props(self.lbl_monitor, role="section")
         layout.addWidget(self.lbl_monitor)
 
         hbox_monitor = QHBoxLayout()
@@ -187,7 +143,7 @@ class SettingsDialog(QDialog):
         hbox_btn.addWidget(self.btn_add_app)
 
         self.btn_remove_app = QPushButton()
-        self.btn_remove_app.setObjectName("btn_delete")
+        set_style_props(self.btn_remove_app, variant="danger")
         self.btn_remove_app.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_remove_app.clicked.connect(self._remove_associated_app)
         hbox_btn.addWidget(self.btn_remove_app)
@@ -203,13 +159,13 @@ class SettingsDialog(QDialog):
 
         self.lbl_power = QLabel("MercyKPS · Monochrome Edition")
         self.lbl_power.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_power.setStyleSheet("color: #52525B; font-size: 11px;")
+        set_style_props(self.lbl_power, role="subtle")
         layout.addWidget(self.lbl_power)
 
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
         self.btn_close = QPushButton()
-        self.btn_close.setProperty("primary", True)
+        set_style_props(self.btn_close, variant="primary")
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close.setMinimumWidth(90)
         self.btn_close.clicked.connect(self.reject)

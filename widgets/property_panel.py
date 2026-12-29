@@ -9,6 +9,7 @@ from widgets.color_button import ColorButton
 from core.config_manager import ConfigManager
 from core.events import events
 from core.i18n import Trans
+from core.theme import set_style_props
 
 
 class NonScrollSlider(SmoothSlider):
@@ -37,51 +38,6 @@ class DraggablePropertyPanel(QFrame):
         self._target_ids: list[str] = []
         self._binding_key = False
         self._slider_undo_pushed = False
-
-        self.setStyleSheet("""
-            QFrame#FloatingEditPanel {
-                background-color: rgba(14, 14, 17, 242);
-                border: 1px solid #2C2C32;
-                border-radius: 12px;
-            }
-            QFrame#FloatingHeader {
-                background-color: #141417;
-                border-bottom: 1px solid #222226;
-                border-top-left-radius: 11px;
-                border-top-right-radius: 11px;
-            }
-            QFrame#FloatingEditPanel QGroupBox {
-                background-color: #111114;
-                border: 1px solid #222226;
-                border-radius: 8px;
-                margin-top: 10px;
-                padding: 12px 10px 10px 10px;
-                color: #A1A1AA;
-                font-size: 11px;
-                font-weight: 700;
-            }
-            QFrame#FloatingEditPanel QGroupBox::title {
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                left: 10px;
-                top: 2px;
-                padding: 0 5px;
-                background-color: #0E0E11;
-            }
-            QPushButton#btn_panel_close {
-                background-color: transparent;
-                border: none;
-                border-radius: 6px;
-                color: #71717A;
-                font-size: 16px;
-                font-weight: 600;
-                padding: 0;
-            }
-            QPushButton#btn_panel_close:hover {
-                background-color: #27272A;
-                color: #FAFAFA;
-            }
-        """)
 
         self._build_ui()
         self.setFixedWidth(348)
@@ -152,15 +108,15 @@ class DraggablePropertyPanel(QFrame):
         hdr_layout.setSpacing(8)
 
         lbl_grip = QLabel("⋮⋮")
-        lbl_grip.setStyleSheet("color: #52525B; font-size: 13px; font-weight: bold;")
+        set_style_props(lbl_grip, role="grip")
         hdr_layout.addWidget(lbl_grip)
 
         self.lbl_editing = QLabel()
-        self.lbl_editing.setStyleSheet("color: #FAFAFA; font-size: 13px; font-weight: 700;")
+        set_style_props(self.lbl_editing, role="panel-title")
         hdr_layout.addWidget(self.lbl_editing, 1)
 
         self.btn_close_panel = QPushButton("×")
-        self.btn_close_panel.setObjectName("btn_panel_close")
+        set_style_props(self.btn_close_panel, variant="icon-close")
         self.btn_close_panel.setFixedSize(26, 26)
         self.btn_close_panel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close_panel.clicked.connect(self.close_panel)
@@ -172,11 +128,9 @@ class DraggablePropertyPanel(QFrame):
         scroll = QScrollArea(self)
         scroll.setObjectName("FloatingScroll")
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea#FloatingScroll { background: transparent; border: none; }")
 
         body = QWidget()
         body.setObjectName("FloatingBody")
-        body.setStyleSheet("QWidget#FloatingBody { background: transparent; }")
         vbox = QVBoxLayout(body)
         vbox.setContentsMargins(12, 10, 12, 14)
         vbox.setSpacing(8)
@@ -192,7 +146,7 @@ class DraggablePropertyPanel(QFrame):
         hb_code.setSpacing(6)
         self.lbl_key_code = QLabel()
         self.lbl_key_code.setFixedWidth(56)
-        self.lbl_key_code.setProperty("muted", True)
+        set_style_props(self.lbl_key_code, role="muted")
         hb_code.addWidget(self.lbl_key_code)
         self.edit_key_code = QLineEdit()
         self.edit_key_code.textChanged.connect(self._on_key_code_changed)
@@ -210,7 +164,7 @@ class DraggablePropertyPanel(QFrame):
         hb_nick.setSpacing(6)
         self.lbl_nickname = QLabel()
         self.lbl_nickname.setFixedWidth(56)
-        self.lbl_nickname.setProperty("muted", True)
+        set_style_props(self.lbl_nickname, role="muted")
         hb_nick.addWidget(self.lbl_nickname)
         self.edit_nickname = QLineEdit()
         self.edit_nickname.setPlaceholderText("...")
@@ -341,7 +295,7 @@ class DraggablePropertyPanel(QFrame):
         row_src.setSpacing(8)
         self.lbl_viz_source = QLabel()
         self.lbl_viz_source.setFixedWidth(56)
-        self.lbl_viz_source.setProperty("muted", True)
+        set_style_props(self.lbl_viz_source, role="muted")
         row_src.addWidget(self.lbl_viz_source)
         self.combo_viz_source = QComboBox()
         self.combo_viz_source.wheelEvent = lambda e: e.ignore()
@@ -353,7 +307,7 @@ class DraggablePropertyPanel(QFrame):
         row_style.setSpacing(8)
         self.lbl_viz_style = QLabel()
         self.lbl_viz_style.setFixedWidth(56)
-        self.lbl_viz_style.setProperty("muted", True)
+        set_style_props(self.lbl_viz_style, role="muted")
         row_style.addWidget(self.lbl_viz_style)
         self.combo_viz_style = QComboBox()
         self.combo_viz_style.wheelEvent = lambda e: e.ignore()
@@ -407,7 +361,7 @@ class DraggablePropertyPanel(QFrame):
 
         # Delete Button
         self.btn_delete_key = QPushButton()
-        self.btn_delete_key.setObjectName("btn_delete")
+        set_style_props(self.btn_delete_key, variant="danger")
         self.btn_delete_key.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_delete_key.setMinimumHeight(36)
         self.btn_delete_key.clicked.connect(self.delete_requested.emit)
@@ -423,7 +377,7 @@ class DraggablePropertyPanel(QFrame):
         hbox.setSpacing(8)
         lbl = QLabel()
         lbl.setFixedWidth(56)
-        lbl.setProperty("muted", True)
+        set_style_props(lbl, role="muted")
         hbox.addWidget(lbl)
         btn = ColorButton()
         btn.colorChanged.connect(slot)
@@ -434,11 +388,11 @@ class DraggablePropertyPanel(QFrame):
         hdr = QHBoxLayout()
         hdr.setContentsMargins(0, 2, 0, 0)
         lbl = QLabel()
-        lbl.setProperty("muted", True)
+        set_style_props(lbl, role="muted")
         hdr.addWidget(lbl)
         hdr.addStretch()
         val_lbl = QLabel()
-        val_lbl.setStyleSheet("color: #FAFAFA; font-size: 11px; font-weight: 600;")
+        set_style_props(val_lbl, role="value-sm")
         hdr.addWidget(val_lbl)
         parent_layout.addLayout(hdr)
 

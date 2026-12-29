@@ -34,3 +34,27 @@ def enable_win32_taskbar_minimize(widget) -> None:
         user32.SetWindowLongW(hwnd, GWL_STYLE, style)
     except Exception as e:
         print(f"Failed to enable taskbar minimize: {e}")
+
+
+def enable_win32_dwm_rounded_corners(widget) -> None:
+    """Use native Windows 11 DWM rounded corners without WA_TranslucentBackground,
+    preserving full native ClearType RGB subpixel text rendering."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        hwnd = int(widget.winId())
+        DWMWA_WINDOW_CORNER_PREFERENCE = 33
+        DWMWCP_ROUND = 2
+        pref = ctypes.c_int(DWMWCP_ROUND)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(pref), ctypes.sizeof(pref)
+        )
+        # Subtle dark border matching #222226 (COLORREF is 0x00BBGGRR)
+        DWMWA_BORDER_COLOR = 34
+        border_color = ctypes.c_int(0x00262222)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_BORDER_COLOR, ctypes.byref(border_color), ctypes.sizeof(border_color)
+        )
+    except Exception:
+        pass
