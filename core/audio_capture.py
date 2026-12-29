@@ -261,8 +261,8 @@ class AudioCapture:
                     self._ring[:-n] = self._ring[n:]
                     self._ring[-n:] = data
                 self._last_audio_time = time.monotonic()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Dropped PCM chunk in audio capture: %s", exc)
 
     def _cleanup(self):
         try:
@@ -270,5 +270,5 @@ class AudioCapture:
                 self._stream.stop_stream()
                 self._stream.close()
                 self._stream = None
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Audio stream cleanup error: %s", exc)

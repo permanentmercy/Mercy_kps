@@ -1,19 +1,37 @@
 import hashlib
+import io
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from core.updater import (
+    ReleaseInfo,
     UpdateError,
+    download_release_asset,
     extract_executable_from_zip,
     is_newer_version,
+    launch_windows_self_update,
     parse_release_payload,
     parse_sha256sums,
     parse_version,
     should_notify_update,
     verify_file_sha256,
 )
+
+
+class _FakeResponse(io.BytesIO):
+    def __init__(self, data: bytes):
+        super().__init__(data)
+        self.headers = {"Content-Length": str(len(data))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
 
 
 class UpdaterLogicTests(unittest.TestCase):
@@ -76,6 +94,66 @@ class UpdaterLogicTests(unittest.TestCase):
             self.assertEqual(parsed, expected)
             self.assertTrue(verify_file_sha256(sample, parsed))
             self.assertFalse(verify_file_sha256(sample, "0" * 64))
+
+    def test_download_rejects_insecure_url_and_fails_closed_on_sha256(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            insecure = ReleaseInfo(
+                version="2.2.0",
+                tag_name="v2.2.0",
+                name="MercyKPS v2.2.0",
+                body="",
+                html_url="https://example.invalid/release",
+                published_at="",
+                download_url="http://example.invalid/app.zip",
+                asset_name="app.zip",
+            )
+            with self.assertRaises(UpdateError):
+                download_release_asset(insecure, dest)
+
+            missing_sum = ReleaseInfo(
+                version="2.2.0",
+                tag_name="v2.2.0",
+                name="MercyKPS v2.2.0",
+                body="",
+                html_url="https://example.invalid/release",
+                published_at="",
+                download_url="https://example.invalid/app.zip",
+                asset_name="app.zip",
+                sha256_url="https://example.invalid/SHA256SUMS.txt",
+            )
+
+            def fake_urlopen(req, timeout=20.0):
+                if req.full_url.endswith("app.zip"):
+                    return _FakeResponse(b"fake-zip-bytes")
+                return _FakeResponse(b"deadbeef  other.zip\n")
+
+            with patch("core.updater.urllib.request.urlopen", side_effect=fake_urlopen):
+                with self.assertRaises(UpdateError):
+                    download_release_asset(missing_sum, dest)
+            self.assertFalse((dest / "app.zip").exists())
+
+    def test_windows_update_script_uses_utf8_and_restarts_on_error(self):
+        if sys.platform != "win32":
+            self.skipTest("Windows-only helper script test")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged_dir = root / "staged"
+            (staged_dir / "_internal").mkdir(parents=True)
+            staged_exe = staged_dir / "MercyKPS.exe"
+            staged_exe.write_bytes(b"new")
+            target_exe = root / "中文目录" / "MercyKPS.exe"
+
+            with patch("core.updater.subprocess.Popen"):
+                script_path = launch_windows_self_update(staged_exe, target_exe, pid=999999, staging_root=root / "stage")
+            try:
+                content = script_path.read_text(encoding="utf-8")
+                self.assertIn("chcp 65001 >nul", content)
+                self.assertIn("if %ERRORLEVEL% GEQ 8 goto :restart", content)
+                self.assertIn(":restart", content)
+                self.assertIn('start "" "%DST%"', content)
+            finally:
+                script_path.unlink(missing_ok=True)
 
     def test_extract_executable_and_reject_zip_slip(self):
         with tempfile.TemporaryDirectory() as tmp:

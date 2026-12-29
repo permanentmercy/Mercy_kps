@@ -259,6 +259,8 @@ def download_release_asset(
     """Download a release asset and verify SHA-256 when SHA256SUMS.txt is published."""
     if not release.download_url:
         raise UpdateError("No downloadable asset in this release")
+    if not release.download_url.lower().startswith("https://"):
+        raise UpdateError("Update asset URL must use HTTPS")
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     filename = Path(release.asset_name or "MercyKPS_update.zip").name
@@ -298,18 +300,26 @@ def download_release_asset(
     if release.sha256_url:
         if status_cb:
             status_cb("verifying")
+        if not release.sha256_url.lower().startswith("https://"):
+            dest_path.unlink(missing_ok=True)
+            raise UpdateError("Checksum URL must use HTTPS")
         try:
             sum_req = _build_request(release.sha256_url, accept="text/plain")
             with urllib.request.urlopen(sum_req, timeout=timeout) as resp:
                 sums_text = resp.read().decode("utf-8", errors="replace")
-            expected = parse_sha256sums(sums_text, filename)
-            if expected and not verify_file_sha256(dest_path, expected):
-                dest_path.unlink(missing_ok=True)
-                raise UpdateError("SHA-256 checksum mismatch")
-        except UpdateError:
-            raise
         except Exception as exc:
-            logger.warning("Skipping SHA-256 check due to fetch error: %s", exc)
+            dest_path.unlink(missing_ok=True)
+            logger.warning("SHA-256 verification fetch failed: %s", exc)
+            raise UpdateError(f"Failed to verify SHA-256 checksum: {exc}") from exc
+
+        expected = parse_sha256sums(sums_text, filename)
+        if not expected:
+            dest_path.unlink(missing_ok=True)
+            logger.warning("SHA-256 entry missing for %s", filename)
+            raise UpdateError(f"SHA-256 checksum entry missing for {filename}")
+        if not verify_file_sha256(dest_path, expected):
+            dest_path.unlink(missing_ok=True)
+            raise UpdateError("SHA-256 checksum mismatch")
 
     return dest_path
 
@@ -378,6 +388,7 @@ def launch_windows_self_update(
 
     lines = [
         "@echo off",
+        "chcp 65001 >nul",
         "setlocal enableextensions",
         f'set "PID={pid}"',
         f'set "SRC={staged_exe}"',
@@ -401,7 +412,7 @@ def launch_windows_self_update(
         # Preserve mutable user data files while updating the portable directory
         lines += [
             'robocopy "%SRC_DIR%" "%DST_DIR%" /E /R:3 /W:1 /XF "setting.json" "mercy_kps.log" "crash.txt" /XD "settings" "logs" >nul 2>&1',
-            "if %ERRORLEVEL% GEQ 8 goto :end",
+            "if %ERRORLEVEL% GEQ 8 goto :restart",
         ]
     else:
         lines += [
@@ -410,11 +421,12 @@ def launch_windows_self_update(
             'copy /y "%SRC%" "%DST%" >nul 2>&1',
             "if errorlevel 1 (",
             '  if exist "%BAK%" move /y "%BAK%" "%DST%" >nul 2>&1',
-            "  goto :end",
+            "  goto :restart",
             ")",
             'if exist "%BAK%" del /f /q "%BAK%" >nul 2>&1',
         ]
     lines += [
+        ":restart",
         'start "" "%DST%"',
         ":end",
         'if not "%STAGE%"=="" rmdir /s /q "%STAGE%" >nul 2>&1',

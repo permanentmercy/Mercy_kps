@@ -398,6 +398,19 @@ def cmd_package(args: argparse.Namespace) -> int:
             if doc_path.exists():
                 zf.write(doc_path, arcname=f"MercyKPS/{doc_name}")
 
+    # Smoke-check required bundled runtime assets inside the portable ZIP
+    required_suffixes = (
+        "assets/styles/dark_theme.qss",
+        "assets/locales/zh_CN.json",
+        "assets/locales/en_US.json",
+        "assets/icons/mercy_kps.ico",
+    )
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = zf.namelist()
+    missing = [req for req in required_suffixes if not any(n.endswith(req) for n in names)]
+    if missing:
+        raise RuntimeError(f"Packaged ZIP is missing required assets: {', '.join(missing)}")
+
     sums_path = write_sha256sums(out_dir, [zip_path])
     verified = verify_sha256sums(out_dir)
     for fname, digest in verified:

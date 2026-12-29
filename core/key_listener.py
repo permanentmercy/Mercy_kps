@@ -1,6 +1,9 @@
 import threading
 from pynput import keyboard
 from core.events import events
+from core.logger import get_logger
+
+_logger = get_logger("key_listener")
 
 # Modifier aliases so binding generic "ctrl"/"shift"/"alt" matches left/right physical keys
 _MODIFIER_ALIASES = {
@@ -114,5 +117,6 @@ class KeyListener:
                 return str(key.char).lower()
 
             return str(key).replace("'", "").lower()
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Failed to map key event '%r': %s", key, exc)
             return None
