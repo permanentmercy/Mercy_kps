@@ -6,7 +6,8 @@
 
 ### 新增
 
-- 建立统一的代码规范文档、自动化样式门禁脚本与规范化发布流水线。
+- 建立集中式轮转日志系统（`logs/mercy_kps.log`，2 MiB × 5 轮转、支持 `MERCYKPS_LOG_LEVEL` 分级、全局/子线程异常钩子与 Qt 消息转发）。
+- 建立统一的代码规范文档、自动化样式与日志门禁脚本（`scripts/check_standards.py`）与规范化发布流水线（`scripts/release.py` + GitHub Release 自动打包）。
 
 ### 修复
 
