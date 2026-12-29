@@ -5,10 +5,13 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor, QLinearGradient, QPen, QMouseEvent
 from core.i18n import Trans
+from core.logger import get_logger
 from core.theme import Theme, set_style_props
 from core.window_utils import clamp_to_screens
 from widgets.frameless_dialog import FramelessDialog
 from widgets.ui_kit import draw_checkerboard
+
+_logger = get_logger("color_picker")
 
 
 class SVSquare(QWidget):
@@ -262,8 +265,8 @@ class ColorPickerDialog(FramelessDialog):
             cfg.setdefault("display_window", {})["picker_x"] = self.x()
             cfg["display_window"]["picker_y"] = self.y()
             ConfigManager.save(cfg, save_profile=False)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to persist color picker position: %s", exc)
 
     def _build_ui(self):
         root = self.content_layout

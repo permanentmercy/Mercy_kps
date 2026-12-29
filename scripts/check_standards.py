@@ -179,7 +179,10 @@ def audit_error_logging() -> list[str]:
             if not isinstance(node, ast.ExceptHandler):
                 continue
             has_log = False
+            has_raise = False
             for sub in ast.walk(node):
+                if isinstance(sub, ast.Raise):
+                    has_raise = True
                 if isinstance(sub, ast.Call):
                     fn = sub.func
                     if isinstance(fn, ast.Attribute) and fn.attr in log_names:
@@ -188,9 +191,17 @@ def audit_error_logging() -> list[str]:
                     if isinstance(fn, ast.Name) and fn.id in log_names:
                         has_log = True
                         break
-            if not has_log and node.name is not None:
+            if has_log or has_raise:
+                continue
+            if node.name is not None:
                 warnings.append(
                     f"{rel}:{node.lineno}: except handler binds '{node.name}' without logging"
+                )
+            elif node.type is None or (
+                isinstance(node.type, ast.Name) and node.type.id in ("Exception", "BaseException")
+            ):
+                warnings.append(
+                    f"{rel}:{node.lineno}: broad unnamed except handler swallows errors without logging"
                 )
     return warnings
 

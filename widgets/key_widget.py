@@ -8,7 +8,10 @@ from core.config_manager import ConfigManager
 from core.key_listener import key_code_matches
 from core.spectrum_engine import SpectrumEngine
 from core.i18n import Trans
+from core.logger import get_logger
 from widgets.key_renderers import paint_key_frame, paint_key_text, paint_visualizer
+
+_logger = get_logger("key_widget")
 
 
 class KeyWidget(QWidget):
@@ -44,6 +47,7 @@ class KeyWidget(QWidget):
         self._viz_peaks: list[float] = []
         self._spectrum_engine: SpectrumEngine | None = None
         self._connected_mode = None
+        self._audio_error_logged = False
 
         if not self.is_preview:
             key_type = self.cfg.get("key_type", "normal")
@@ -79,13 +83,13 @@ class KeyWidget(QWidget):
             try:
                 events.key_pressed.disconnect(self._on_global_key_press)
                 events.key_released.disconnect(self._on_global_key_release)
-            except Exception:
+            except (TypeError, RuntimeError):
                 pass
         elif self._connected_mode == "special":
             try:
                 events.key_pressed.disconnect(self._on_special_key_press_update)
                 events.key_released.disconnect(self._on_special_key_release_update)
-            except Exception:
+            except (TypeError, RuntimeError):
                 pass
         self._connected_mode = None
 
@@ -146,8 +150,11 @@ class KeyWidget(QWidget):
                 ac = AudioCapture.instance()
                 ac.start(self.cfg.get("viz_device_name"))
                 pcm, sr = ac.get_pcm_frame()
-            except Exception:
-                pass
+                self._audio_error_logged = False
+            except Exception as exc:
+                if not self._audio_error_logged:
+                    _logger.warning("Audio visualizer frame read failed: %s", exc)
+                    self._audio_error_logged = True
             self._viz_bars, self._viz_peaks = self._spectrum_engine.process_pcm(
                 pcm, sr, n_bars, smoothing=smoothing, monstercat=monstercat
             )

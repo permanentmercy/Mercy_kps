@@ -31,7 +31,8 @@ def _create_hidden_owner() -> int:
             0, 0, 0, 0,
             0, 0, 0, None,
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("Failed to create hidden toolwindow owner: %s", exc)
         return 0
 
 

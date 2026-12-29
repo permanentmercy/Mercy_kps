@@ -150,7 +150,8 @@ class AudioCapture:
         if loopback_device is None and hasattr(pa, "get_default_wasapi_loopback"):
             try:
                 loopback_device = pa.get_default_wasapi_loopback()
-            except Exception:
+            except Exception as exc:
+                logger.debug("Default WASAPI loopback unavailable, falling back to scan: %s", exc)
                 loopback_device = None
 
         if loopback_device is None:

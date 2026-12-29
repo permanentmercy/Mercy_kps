@@ -46,11 +46,11 @@ class RainOverlay(QWidget):
         self._timer.stop()
         try:
             events.key_pressed.disconnect(self._on_key_press)
-        except Exception:
+        except (TypeError, RuntimeError):
             pass
         try:
             events.key_released.disconnect(self._on_key_release)
-        except Exception:
+        except (TypeError, RuntimeError):
             pass
         self._bars.clear()
 

@@ -60,8 +60,8 @@ def enable_win32_dwm_rounded_corners(widget) -> None:
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_BORDER_COLOR, ctypes.byref(border_color), ctypes.sizeof(border_color)
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("DWM rounded corners unavailable: %s", exc)
 
 
 def hit_resize_edges(x: int, y: int, width: int, height: int, margin: int = 8) -> list[str]:

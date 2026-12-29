@@ -1,8 +1,11 @@
 from PyQt6.QtWidgets import QPushButton, QSizePolicy
 from PyQt6.QtGui import QColor, QPainter, QPen, QPainterPath
 from PyQt6.QtCore import pyqtSignal, Qt, QRect, QRectF
+from core.logger import get_logger
 from core.theme import Theme, set_style_props
 from widgets.ui_kit import draw_checkerboard
+
+_logger = get_logger("color_button")
 
 
 class ColorButton(QPushButton):
@@ -29,7 +32,8 @@ class ColorButton(QPushButton):
                 self._color = rgba[:4] if len(rgba) >= 4 else [255, 255, 255, 255]
             else:
                 self._color = [255, 255, 255, 255]
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Invalid color value %r, falling back to white: %s", val, exc)
             self._color = [255, 255, 255, 255]
         self.update()
 
