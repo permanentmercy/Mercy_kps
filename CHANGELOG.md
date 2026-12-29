@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29
+
 ### 新增
 
 - 建立集中式轮转日志系统（`logs/mercy_kps.log`，2 MiB × 5 轮转、支持 `MERCYKPS_LOG_LEVEL` 分级、全局/子线程异常钩子与 Qt 消息转发）。
