@@ -20,9 +20,6 @@
 #include <variant>
 #include <vector>
 
-#pragma comment(lib, "winhttp.lib")
-#pragma comment(lib, "bcrypt.lib")
-
 namespace mercy {
 namespace {
 
