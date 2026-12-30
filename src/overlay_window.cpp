@@ -356,12 +356,13 @@ void OverlayWindow::set_click_through(bool enabled, bool persist) {
         ReleaseCapture();
     }
     if (hwnd_) {
-        LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-        if (enabled) ex |= WS_EX_TRANSPARENT;
-        else ex &= ~WS_EX_TRANSPARENT;
-        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex);
-        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        const LONG_PTR next_ex = enabled ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
+        if (next_ex != ex) {
+            SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, next_ex);
+            SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
     }
     if (persist) {
         save_app_config_state(base_dir_, cfg_);
@@ -373,10 +374,20 @@ void OverlayWindow::update_window_size() {
     int w = 400, h = 240;
     compute_overlay_size(cfg_, w, h);
     clamp_position_to_virtual_screen(w, h);
-    win_w_ = std::max(1, w);
-    win_h_ = std::max(1, h);
-    SetWindowPos(hwnd_, HWND_TOPMOST, cfg_.display.x, cfg_.display.y, win_w_, win_h_,
-                 SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    const int next_w = std::max(1, w);
+    const int next_h = std::max(1, h);
+    RECT cur_rc{};
+    const bool same_rect = GetWindowRect(hwnd_, &cur_rc) &&
+                           cur_rc.left == cfg_.display.x &&
+                           cur_rc.top == cfg_.display.y &&
+                           (cur_rc.right - cur_rc.left) == next_w &&
+                           (cur_rc.bottom - cur_rc.top) == next_h;
+    win_w_ = next_w;
+    win_h_ = next_h;
+    if (!same_rect) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, cfg_.display.x, cfg_.display.y, win_w_, win_h_,
+                     SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
 }
 
 void OverlayWindow::sync_config_in_memory() {

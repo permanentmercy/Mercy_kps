@@ -27,6 +27,9 @@ Gdiplus::Font* FontCache::get(float size_px, bool bold) {
     const int key = static_cast<int>(std::lround(size_px * 10.0f)) * 2 + (bold ? 1 : 0);
     auto it = fonts.find(key);
     if (it != fonts.end()) return it->second.get();
+    if (fonts.size() >= 128) {
+        fonts.clear();
+    }
     auto font = std::make_unique<Gdiplus::Font>(
         family.get(), size_px,
         bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
@@ -89,9 +92,13 @@ void add_round_rect(Gdiplus::GraphicsPath& path, Gdiplus::RectF r, Gdiplus::REAL
 }
 
 void fill_round_rect(Gdiplus::Graphics& g, const RECT& rc, float radius, Gdiplus::Color fill) {
+    Gdiplus::SolidBrush brush(fill);
+    if (radius <= 0.5f) {
+        g.FillRectangle(&brush, to_rectf(rc));
+        return;
+    }
     Gdiplus::GraphicsPath path;
     add_round_rect(path, to_rectf(rc), radius);
-    Gdiplus::SolidBrush brush(fill);
     g.FillPath(&brush, &path);
 }
 
@@ -100,14 +107,18 @@ void stroke_round_rect(Gdiplus::Graphics& g,
                        float radius,
                        Gdiplus::Color stroke,
                        float width) {
-    Gdiplus::GraphicsPath path;
     Gdiplus::RectF rf = to_rectf(rc);
     rf.X += 0.5f;
     rf.Y += 0.5f;
     rf.Width = std::max(0.0f, rf.Width - 1.0f);
     rf.Height = std::max(0.0f, rf.Height - 1.0f);
-    add_round_rect(path, rf, radius);
     Gdiplus::Pen pen(stroke, width);
+    if (radius <= 0.5f) {
+        g.DrawRectangle(&pen, rf.X, rf.Y, rf.Width, rf.Height);
+        return;
+    }
+    Gdiplus::GraphicsPath path;
+    add_round_rect(path, rf, radius);
     g.DrawPath(&pen, &path);
 }
 

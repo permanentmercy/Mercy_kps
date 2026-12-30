@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -245,8 +246,8 @@ private:
     bool format_painter_active_ = false;
     KeyItem format_painter_src_{};
 
-    std::vector<std::vector<KeyItem>> undo_stack_;
-    std::vector<std::vector<KeyItem>> redo_stack_;
+    std::deque<std::vector<KeyItem>> undo_stack_;
+    std::deque<std::vector<KeyItem>> redo_stack_;
     std::vector<KeyItem> clipboard_;
 };
 

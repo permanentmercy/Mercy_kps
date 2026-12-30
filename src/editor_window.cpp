@@ -469,32 +469,57 @@ struct EditorWindow::CheckerBrushCache {
 struct EditorWindow::GridBrushCache {
     int grid_size = 0;
     int editor_key_size = 0;
+    int key_spacing = -1;
+    int width = 0;
+    int height = 0;
     std::unique_ptr<Gdiplus::Bitmap> bmp;
-    std::unique_ptr<Gdiplus::TextureBrush> brush;
 
-    void ensure(int gs, int eks) {
+    void ensure(int gs, int eks, int spacing, int cv_w, int cv_h) {
         gs = std::max(1, gs);
         eks = std::clamp(eks, 30, 120);
-        if (brush && grid_size == gs && editor_key_size == eks) return;
+        spacing = std::max(0, spacing);
+        cv_w = std::max(1, cv_w);
+        cv_h = std::max(1, cv_h);
+        if (bmp && grid_size == gs && editor_key_size == eks &&
+            key_spacing == spacing && width == cv_w && height == cv_h) {
+            return;
+        }
         grid_size = gs;
         editor_key_size = eks;
-        brush.reset();
+        key_spacing = spacing;
+        width = cv_w;
+        height = cv_h;
         bmp.reset();
 
-        const int tile = std::max(1, eks);
-        bmp = std::make_unique<Gdiplus::Bitmap>(tile, tile, PixelFormat32bppARGB);
-        if (!bmp || bmp->GetLastStatus() != Gdiplus::Ok) return;
+        bmp = std::make_unique<Gdiplus::Bitmap>(cv_w, cv_h, PixelFormat32bppRGB);
+        if (!bmp || bmp->GetLastStatus() != Gdiplus::Ok) {
+            bmp.reset();
+            return;
+        }
         Gdiplus::Graphics tg(bmp.get());
-        tg.Clear(Gdiplus::Color(0, 0, 0, 0));
+        tg.Clear(gdip(kBgCanvas));
         Gdiplus::Pen pen(Gdiplus::Color(16, 250, 250, 250), 1.0f);
-        for (int i = 0; i < gs; ++i) {
-            const int pos = static_cast<int>(std::lround(static_cast<double>(i) * tile / gs));
-            if (pos >= 0 && pos < tile) {
-                tg.DrawLine(&pen, pos, 0, pos, tile);
-                tg.DrawLine(&pen, 0, pos, tile, pos);
+
+        const double scale = static_cast<double>(eks) / 60.0;
+        const double step = std::max(1.0, (60.0 + spacing) * scale / gs);
+
+        const int i_min_x = static_cast<int>(std::floor(-static_cast<double>(kCanvasPadX) / step));
+        const int i_max_x = static_cast<int>(std::ceil(static_cast<double>(cv_w - kCanvasPadX) / step));
+        for (int i = i_min_x; i <= i_max_x; ++i) {
+            const int x = kCanvasPadX + static_cast<int>(std::lround(static_cast<double>(i) * step));
+            if (x >= 0 && x < cv_w) {
+                tg.DrawLine(&pen, x, 0, x, cv_h);
             }
         }
-        brush = std::make_unique<Gdiplus::TextureBrush>(bmp.get(), Gdiplus::WrapModeTile);
+
+        const int i_min_y = static_cast<int>(std::floor(-static_cast<double>(kCanvasPadY) / step));
+        const int i_max_y = static_cast<int>(std::ceil(static_cast<double>(cv_h - kCanvasPadY) / step));
+        for (int i = i_min_y; i <= i_max_y; ++i) {
+            const int y = kCanvasPadY + static_cast<int>(std::lround(static_cast<double>(i) * step));
+            if (y >= 0 && y < cv_h) {
+                tg.DrawLine(&pen, 0, y, cv_w, y);
+            }
+        }
     }
 };
 
@@ -711,7 +736,7 @@ void EditorWindow::ensure_backbuffer(HDC hdc, int w, int h) {
 
 void EditorWindow::shrink_backbuffer_if_needed(int w, int h) {
     if (!hwnd_ || !back_dc_ || !back_bmp_) return;
-    if (back_cap_w_ <= w + 512 && back_cap_h_ <= h + 512) return;
+    if (back_cap_w_ <= w + 256 && back_cap_h_ <= h + 256) return;
 
     HDC hdc = GetDC(hwnd_);
     if (!hdc) return;
@@ -1286,7 +1311,7 @@ void EditorWindow::sync_listener_hook() {
 void EditorWindow::push_undo() {
     undo_stack_.push_back(cfg_.keys);
     if (undo_stack_.size() > 60) {
-        undo_stack_.erase(undo_stack_.begin());
+        undo_stack_.pop_front();
     }
     redo_stack_.clear();
 }
@@ -1817,7 +1842,6 @@ void EditorWindow::update_slider_from_x(SliderId slider, int x) {
             return;
     }
     if (!changed) return;
-    overlay_.sync_config_in_memory();
     switch (slider) {
         case SliderId::RainSpeed:
             InvalidateRect(hwnd_, &rc_sidebar_, FALSE);
@@ -1829,6 +1853,9 @@ void EditorWindow::update_slider_from_x(SliderId slider, int x) {
             InvalidateRect(hwnd_, &rc_canvas_, FALSE);
             break;
         default:
+            if (is_inspector_visible()) {
+                InvalidateRect(hwnd_, &rc_inspector_, FALSE);
+            }
             InvalidateRect(hwnd_, &rc_canvas_, FALSE);
             break;
     }
@@ -2328,39 +2355,63 @@ void EditorWindow::paint_canvas(void* g_ptr) {
     const int cv_w = static_cast<int>(rc_canvas_.right - rc_canvas_.left);
     const int cv_h = static_cast<int>(rc_canvas_.bottom - rc_canvas_.top);
 
-    if (in_sizemove_) {
-        g.SetClip(Gdiplus::Rect(cv_x, cv_y, cv_w, cv_h), Gdiplus::CombineModeIntersect);
-    } else {
-        Gdiplus::GraphicsPath cv_clip;
-        add_round_rect(cv_clip, to_rectf(rc_canvas_), 10.0f);
-        g.SetClip(&cv_clip, Gdiplus::CombineModeIntersect);
-    }
+    g.SetClip(Gdiplus::Rect(cv_x, cv_y, cv_w, cv_h), Gdiplus::CombineModeIntersect);
 
-    Gdiplus::SolidBrush cv_bg(gdip(kBgCanvas));
-    g.FillRectangle(&cv_bg, cv_x, cv_y, cv_w, cv_h);
+    Gdiplus::RectF clip_f{};
+    g.GetClipBounds(&clip_f);
+    const int d_left = std::clamp(static_cast<int>(std::floor(clip_f.GetLeft())), cv_x, cv_x + cv_w);
+    const int d_top = std::clamp(static_cast<int>(std::floor(clip_f.GetTop())), cv_y, cv_y + cv_h);
+    const int d_right = std::clamp(static_cast<int>(std::ceil(clip_f.GetRight())), d_left, cv_x + cv_w);
+    const int d_bottom = std::clamp(static_cast<int>(std::ceil(clip_f.GetBottom())), d_top, cv_y + cv_h);
+    const RECT dirty_cv{d_left, d_top, d_right, d_bottom};
+    const int d_w = d_right - d_left;
+    const int d_h = d_bottom - d_top;
 
-    // Cached single-cell TextureBrush grid (1 FillRectangle instead of 60-330 DrawLine calls)
-    if (cfg_.display.grid_visible) {
-        if (!grid_cache_) {
-            grid_cache_ = std::make_unique<GridBrushCache>();
-        }
-        grid_cache_->ensure(cfg_.display.grid_size, cfg_.display.editor_key_size);
-        if (grid_cache_->brush) {
-            const int ox = cv_x + kCanvasPadX;
-            const int oy = cv_y + kCanvasPadY;
-            grid_cache_->brush->ResetTransform();
-            grid_cache_->brush->TranslateTransform(static_cast<Gdiplus::REAL>(ox),
-                                                   static_cast<Gdiplus::REAL>(oy));
-            g.FillRectangle(grid_cache_->brush.get(), cv_x, cv_y, cv_w, cv_h);
+    // Cached opaque zero-drift grid matching key_spacing + grid_size + editor_key_size
+    if (d_w > 0 && d_h > 0) {
+        if (cfg_.display.grid_visible && cv_w > 0 && cv_h > 0) {
+            if (!grid_cache_) {
+                grid_cache_ = std::make_unique<GridBrushCache>();
+            }
+            grid_cache_->ensure(cfg_.display.grid_size,
+                                cfg_.display.editor_key_size,
+                                cfg_.display.key_spacing,
+                                cv_w,
+                                cv_h);
+            if (grid_cache_->bmp) {
+                const auto prev_mode = g.GetCompositingMode();
+                const auto prev_interp = g.GetInterpolationMode();
+                const auto prev_qual = g.GetCompositingQuality();
+                g.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+                g.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
+                g.SetCompositingQuality(Gdiplus::CompositingQualityHighSpeed);
+                g.DrawImage(grid_cache_->bmp.get(),
+                            d_left, d_top,
+                            d_left - cv_x, d_top - cv_y,
+                            d_w, d_h,
+                            Gdiplus::UnitPixel);
+                g.SetCompositingQuality(prev_qual);
+                g.SetInterpolationMode(prev_interp);
+                g.SetCompositingMode(prev_mode);
+            } else {
+                Gdiplus::SolidBrush cv_bg(gdip(kBgCanvas));
+                g.FillRectangle(&cv_bg, d_left, d_top, d_w, d_h);
+            }
+        } else {
+            Gdiplus::SolidBrush cv_bg(gdip(kBgCanvas));
+            g.FillRectangle(&cv_bg, d_left, d_top, d_w, d_h);
         }
     }
 
     const double scale = canvas_scale();
 
-    // Render keys scaled to editor_key_size
+    // Render keys scaled to editor_key_size (culled to dirty_cv)
     for (size_t i = 0; i < cfg_.keys.size(); ++i) {
         const auto& k = cfg_.keys[i];
         const RECT kr = key_canvas_rect(k);
+        const int pad = std::max(4, k.border_width + 2);
+        const RECT k_bound{kr.left - pad, kr.top - pad, kr.right + pad, kr.bottom + pad};
+        if (!rects_intersect(k_bound, dirty_cv)) continue;
         const int kw = static_cast<int>(kr.right - kr.left);
         const int kh = static_cast<int>(kr.bottom - kr.top);
         const int max_rad = std::max(0, std::min(kw, kh) / 2);
@@ -2484,7 +2535,8 @@ void EditorWindow::paint_canvas(void* g_ptr) {
     }
 
     g.Restore(cv_state);
-    stroke_round_rect(g, rc_canvas_, 10.0f, gdip(kBorderCard), 1.0f);
+    Gdiplus::Pen border_pen(gdip(kBorderCard), 1.0f);
+    g.DrawRectangle(&border_pen, cv_x, cv_y, std::max(0, cv_w - 1), std::max(0, cv_h - 1));
 }
 
 void EditorWindow::paint_inspector(void* g_ptr) {
@@ -2502,12 +2554,10 @@ void EditorWindow::paint_inspector(void* g_ptr) {
     const int hdr_bottom = insp_y + kInspHeaderH;
 
     Gdiplus::GraphicsState insp_state = g.Save();
-    Gdiplus::GraphicsPath card_clip;
-    add_round_rect(card_clip, to_rectf(rc_inspector_), 12.0f);
-    g.SetClip(&card_clip, Gdiplus::CombineModeIntersect);
+    g.SetClip(Gdiplus::Rect(insp_x, insp_y, insp_w, insp_h), Gdiplus::CombineModeIntersect);
 
-    // Floating panel background
-    Gdiplus::SolidBrush bg(gdip(kBgFloating, 242));
+    // Floating panel background (opaque for fast GDI+ compositing)
+    Gdiplus::SolidBrush bg(gdip(kBgFloating));
     g.FillRectangle(&bg, insp_x, insp_y, insp_w, insp_h);
 
     // Elevated 42px draggable header
@@ -2610,9 +2660,6 @@ void EditorWindow::paint_inspector(void* g_ptr) {
         fill_round_rect(g, btn, 8.0f, gdip(kBgBase));
 
         Gdiplus::GraphicsState state = g.Save();
-        Gdiplus::GraphicsPath btn_clip;
-        add_round_rect(btn_clip, to_rectf(btn), 8.0f);
-        g.SetClip(&btn_clip, Gdiplus::CombineModeIntersect);
         RECT swatch_rc{btn.left, btn.top, btn.left + 30, btn.bottom};
         g.SetClip(Gdiplus::Rect(static_cast<int>(swatch_rc.left), static_cast<int>(swatch_rc.top),
                                 static_cast<int>(swatch_rc.right - swatch_rc.left),
@@ -2852,7 +2899,7 @@ void EditorWindow::paint() {
         const bool paint_tb = rects_intersect(dirty, rc_titlebar_);
         const bool paint_sb = rects_intersect(dirty, rc_sidebar_);
         const bool paint_cv = rects_intersect(dirty, rc_canvas_);
-        const bool paint_insp = is_inspector_visible() && (paint_cv || rects_intersect(dirty, rc_inspector_));
+        const bool paint_insp = is_inspector_visible() && rects_intersect(dirty, rc_inspector_);
 
         if (paint_tb) paint_titlebar(&g);
         if (paint_sb) paint_sidebar(&g);
@@ -3123,10 +3170,17 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
 
             if (dragging_inspector_) {
+                const RECT old_insp = rc_inspector_;
                 inspector_has_custom_pos_ = true;
                 inspector_pos_ = {x - inspector_drag_offset_.x, y - inspector_drag_offset_.y};
                 recompute_layout();
-                InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                RECT dirty_insp{};
+                UnionRect(&dirty_insp, &old_insp, &rc_inspector_);
+                InflateRect(&dirty_insp, 4, 4);
+                RECT clipped{};
+                if (IntersectRect(&clipped, &dirty_insp, &rc_canvas_)) {
+                    InvalidateRect(hwnd_, &clipped, FALSE);
+                }
                 return 0;
             }
 
@@ -3143,7 +3197,8 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                     drag_moved_ = true;
                 }
                 if (drag_moved_) {
-                    const double step = static_cast<double>(std::clamp(cfg_.display.editor_key_size, 30, 120)) /
+                    const double scale = canvas_scale();
+                    const double step = (60.0 + std::max(0, cfg_.display.key_spacing)) * scale /
                                         std::max(1, cfg_.display.grid_size);
                     const int gdx = static_cast<int>(std::lround(dx / step));
                     const int gdy = static_cast<int>(std::lround(dy / step));
@@ -3155,40 +3210,75 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
 
                     const int avail_w = std::max(60, static_cast<int>(rc_canvas_.right - rc_canvas_.left) - kCanvasPadX * 2);
                     const int avail_h = std::max(60, static_cast<int>(rc_canvas_.bottom - rc_canvas_.top) - kCanvasPadY * 2);
-                    const double scale = canvas_scale();
+                    RECT dirty_drag{};
+                    bool has_dirty = false;
+                    auto expand_dirty = [&](const RECT& r) {
+                        if (!has_dirty) {
+                            dirty_drag = r;
+                            has_dirty = true;
+                        } else {
+                            UnionRect(&dirty_drag, &dirty_drag, &r);
+                        }
+                    };
                     for (const auto& [idx, orig] : drag_orig_positions_) {
                         if (idx < cfg_.keys.size()) {
+                            expand_dirty(key_canvas_rect(cfg_.keys[idx]));
                             const int kw_px = std::max(8, static_cast<int>(std::lround(cfg_.keys[idx].width * scale)));
                             const int kh_px = std::max(8, static_cast<int>(std::lround(cfg_.keys[idx].height * scale)));
                             const int max_gx = std::max(0, static_cast<int>(std::floor(std::max(0, avail_w - kw_px) / step)));
                             const int max_gy = std::max(0, static_cast<int>(std::floor(std::max(0, avail_h - kh_px) / step)));
                             cfg_.keys[idx].x = std::clamp(static_cast<int>(orig.x) + gdx, 0, max_gx);
                             cfg_.keys[idx].y = std::clamp(static_cast<int>(orig.y) + gdy, 0, max_gy);
+                            expand_dirty(key_canvas_rect(cfg_.keys[idx]));
                         }
                     }
-                    overlay_.sync_config_in_memory();
-                    InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                    if (has_dirty) {
+                        InflateRect(&dirty_drag, 6, 6);
+                        RECT clipped{};
+                        if (IntersectRect(&clipped, &dirty_drag, &rc_canvas_)) {
+                            InvalidateRect(hwnd_, &clipped, FALSE);
+                        }
+                    } else {
+                        InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                    }
                 }
                 return 0;
             }
 
             if (marquee_active_) {
+                const RECT old_mr{
+                    std::min(marquee_start_.x, marquee_curr_.x),
+                    std::min(marquee_start_.y, marquee_curr_.y),
+                    std::max(marquee_start_.x, marquee_curr_.x),
+                    std::max(marquee_start_.y, marquee_curr_.y),
+                };
                 marquee_curr_ = {x, y};
+                const RECT new_mr{
+                    std::min(marquee_start_.x, marquee_curr_.x),
+                    std::min(marquee_start_.y, marquee_curr_.y),
+                    std::max(marquee_start_.x, marquee_curr_.x),
+                    std::max(marquee_start_.y, marquee_curr_.y),
+                };
+                RECT dirty_m{};
+                UnionRect(&dirty_m, &old_mr, &new_mr);
                 if (!marquee_format_paint_) {
-                    RECT mr{
-                        std::min(marquee_start_.x, marquee_curr_.x),
-                        std::min(marquee_start_.y, marquee_curr_.y),
-                        std::max(marquee_start_.x, marquee_curr_.x),
-                        std::max(marquee_start_.y, marquee_curr_.y),
-                    };
-                    selected_indices_ = marquee_base_selection_;
+                    auto next_sel = marquee_base_selection_;
                     for (size_t i = 0; i < cfg_.keys.size(); ++i) {
-                        if (rects_intersect(mr, key_canvas_rect(cfg_.keys[i]))) {
-                            selected_indices_.insert(i);
+                        const RECT kr = key_canvas_rect(cfg_.keys[i]);
+                        if (rects_intersect(new_mr, kr)) {
+                            next_sel.insert(i);
+                        }
+                        if (next_sel.contains(i) != selected_indices_.contains(i)) {
+                            UnionRect(&dirty_m, &dirty_m, &kr);
                         }
                     }
+                    selected_indices_ = std::move(next_sel);
                 }
-                InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                InflateRect(&dirty_m, 6, 6);
+                RECT clipped{};
+                if (IntersectRect(&clipped, &dirty_m, &rc_canvas_)) {
+                    InvalidateRect(hwnd_, &clipped, FALSE);
+                }
                 return 0;
             }
 
@@ -3204,7 +3294,28 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                     invalidate_ctrl_panel(cid);
                 }
                 if (prev_kid != kid) {
-                    InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                    RECT dirty_h{};
+                    bool has_dirty = false;
+                    auto expand_key = [&](int idx) {
+                        if (idx >= 0 && static_cast<size_t>(idx) < cfg_.keys.size()) {
+                            const RECT kr = key_canvas_rect(cfg_.keys[static_cast<size_t>(idx)]);
+                            if (!has_dirty) {
+                                dirty_h = kr;
+                                has_dirty = true;
+                            } else {
+                                UnionRect(&dirty_h, &dirty_h, &kr);
+                            }
+                        }
+                    };
+                    expand_key(prev_kid);
+                    expand_key(kid);
+                    if (has_dirty) {
+                        InflateRect(&dirty_h, 6, 6);
+                        RECT clipped{};
+                        if (IntersectRect(&clipped, &dirty_h, &rc_canvas_)) {
+                            InvalidateRect(hwnd_, &clipped, FALSE);
+                        }
+                    }
                 }
             }
             return 0;
@@ -3222,8 +3333,13 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (prev_pressed != prev_hover) {
                 invalidate_ctrl_panel(prev_pressed);
             }
-            if (prev_kid >= 0) {
-                InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+            if (prev_kid >= 0 && static_cast<size_t>(prev_kid) < cfg_.keys.size()) {
+                RECT dirty_h = key_canvas_rect(cfg_.keys[static_cast<size_t>(prev_kid)]);
+                InflateRect(&dirty_h, 6, 6);
+                RECT clipped{};
+                if (IntersectRect(&clipped, &dirty_h, &rc_canvas_)) {
+                    InvalidateRect(hwnd_, &clipped, FALSE);
+                }
             }
             return 0;
         }
@@ -3344,6 +3460,9 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                     SetCapture(hwnd_);
                     InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                    if (selection_changed && is_inspector_visible()) {
+                        InvalidateRect(hwnd_, &rc_inspector_, FALSE);
+                    }
                 } else {
                     binding_key_ = false;
                     if (format_painter_active_) {
@@ -3443,6 +3562,9 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                 recompute_layout();
                 sync_edit_controls();
                 InvalidateRect(hwnd_, &rc_canvas_, FALSE);
+                if (is_inspector_visible()) {
+                    InvalidateRect(hwnd_, &rc_inspector_, FALSE);
+                }
                 return 0;
             }
 
@@ -3708,6 +3830,14 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                 DestroyWindow(hwnd_);
             } else {
                 ShowWindow(hwnd_, SW_HIDE);
+                release_backbuffer();
+                grid_cache_.reset();
+                checker_cache_.reset();
+                if (font_cache_) {
+                    font_cache_->fonts.clear();
+                }
+                redo_stack_.clear();
+                redo_stack_.shrink_to_fit();
             }
             return 0;
 
