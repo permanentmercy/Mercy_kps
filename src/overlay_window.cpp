@@ -12,6 +12,7 @@ namespace {
 
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kFrameMs = 16;
+constexpr UINT kAudioIdleMs = 100;
 constexpr size_t kMaxVizClicks = 2048;
 
 std::wstring utf8_to_wide(const std::string& s) {
@@ -44,12 +45,19 @@ OverlayWindow::OverlayWindow(const std::filesystem::path& base_dir, AppConfig& c
     Gdiplus::GdiplusStartupInput input;
     if (Gdiplus::GdiplusStartup(&gdip_token_, &input, nullptr) == Gdiplus::Ok) {
         font_family_ = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
+        text_fmt_ = std::make_unique<Gdiplus::StringFormat>(Gdiplus::StringFormat::GenericTypographic());
+        text_fmt_->SetFormatFlags(text_fmt_->GetFormatFlags() |
+                                  Gdiplus::StringFormatFlagsNoWrap |
+                                  Gdiplus::StringFormatFlagsNoClip);
+        text_fmt_->SetAlignment(Gdiplus::StringAlignmentCenter);
+        text_fmt_->SetLineAlignment(Gdiplus::StringAlignmentCenter);
     }
     sync_visual_states();
 }
 
 OverlayWindow::~OverlayWindow() {
     destroy();
+    text_fmt_.reset();
     font_cache_.clear();
     font_family_.reset();
     if (gdip_token_) {
@@ -62,6 +70,7 @@ void OverlayWindow::sync_visual_states() {
     key_states_.assign(cfg_.keys.size(), KeyVisualState{});
     has_audio_visualizer_ = false;
     has_kps_visualizer_ = false;
+    has_stats_key_ = false;
 
     for (size_t i = 0; i < cfg_.keys.size(); ++i) {
         const auto& k = cfg_.keys[i];
@@ -82,6 +91,9 @@ void OverlayWindow::sync_visual_states() {
             } else {
                 has_kps_visualizer_ = true;
             }
+        } else if (k.key_type == "kps" || k.key_type == "max_kps" || k.key_type == "bpm" ||
+                   k.key_type == "total_clicks" || k.key_type == "active_keys_count") {
+            has_stats_key_ = true;
         }
     }
 
@@ -108,28 +120,31 @@ void OverlayWindow::clamp_position_to_virtual_screen(int w, int h) {
     }
 }
 
-void OverlayWindow::ensure_timer() {
-    if (hwnd_ && !timer_running_) {
-        if (SetTimer(hwnd_, kTimerId, kFrameMs, nullptr) != 0) {
-            timer_running_ = true;
+void OverlayWindow::set_timer_mode(TimerMode mode) {
+    if (mode == timer_mode_) return;
+    if (!hwnd_) {
+        timer_mode_ = TimerMode::Stopped;
+        return;
+    }
+    if (mode == TimerMode::Stopped) {
+        KillTimer(hwnd_, kTimerId);
+        timer_mode_ = TimerMode::Stopped;
+    } else {
+        const UINT interval = (mode == TimerMode::Active16ms) ? kFrameMs : kAudioIdleMs;
+        if (SetTimer(hwnd_, kTimerId, interval, nullptr) != 0) {
+            timer_mode_ = mode;
         }
     }
 }
 
-void OverlayWindow::stop_timer() {
-    if (hwnd_ && timer_running_) {
-        KillTimer(hwnd_, kTimerId);
-        timer_running_ = false;
-    }
-}
-
-bool OverlayWindow::ensure_surface(HDC screen_dc, int w, int h) {
-    if (mem_dc_ && dib_ && dib_bits_ && cached_w_ == w && cached_h_ == h) {
+bool OverlayWindow::ensure_surface(int w, int h) {
+    if (mem_dc_ && dib_ && dib_bits_ && surface_bmp_ && surface_gfx_ &&
+        cached_w_ == w && cached_h_ == h) {
         return true;
     }
     release_surface();
 
-    mem_dc_ = CreateCompatibleDC(screen_dc);
+    mem_dc_ = CreateCompatibleDC(nullptr);
     if (!mem_dc_) return false;
 
     BITMAPINFO bmi{};
@@ -146,12 +161,29 @@ bool OverlayWindow::ensure_surface(HDC screen_dc, int w, int h) {
         return false;
     }
     old_bmp_ = SelectObject(mem_dc_, dib_);
+
+    surface_bmp_ = std::make_unique<Gdiplus::Bitmap>(
+        w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(dib_bits_));
+    if (surface_bmp_->GetLastStatus() != Gdiplus::Ok) {
+        release_surface();
+        return false;
+    }
+    surface_gfx_ = std::make_unique<Gdiplus::Graphics>(surface_bmp_.get());
+    if (surface_gfx_->GetLastStatus() != Gdiplus::Ok) {
+        release_surface();
+        return false;
+    }
+    surface_gfx_->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    surface_gfx_->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+
     cached_w_ = w;
     cached_h_ = h;
     return true;
 }
 
 void OverlayWindow::release_surface() {
+    surface_gfx_.reset();
+    surface_bmp_.reset();
     if (mem_dc_) {
         if (old_bmp_) {
             SelectObject(mem_dc_, old_bmp_);
@@ -207,6 +239,8 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
     int w = 400, h = 240;
     compute_overlay_size(cfg_, w, h);
     clamp_position_to_virtual_screen(w, h);
+    win_w_ = std::max(1, w);
+    win_h_ = std::max(1, h);
 
     DWORD ex_style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (cfg_.display.click_through) ex_style |= WS_EX_TRANSPARENT;
@@ -218,8 +252,8 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
         WS_POPUP,
         cfg_.display.x,
         cfg_.display.y,
-        w,
-        h,
+        win_w_,
+        win_h_,
         nullptr,
         nullptr,
         hInstance,
@@ -230,7 +264,7 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
     if (has_audio_visualizer_) {
         AudioCaptureNative::instance().start();
     }
-    ensure_timer();
+    set_timer_mode(TimerMode::Active16ms);
     render();
     return true;
 }
@@ -239,9 +273,9 @@ void OverlayWindow::destroy() {
     HWND h = hwnd_;
     hwnd_ = nullptr;
     if (h) {
-        if (timer_running_) {
+        if (timer_mode_ != TimerMode::Stopped) {
             KillTimer(h, kTimerId);
-            timer_running_ = false;
+            timer_mode_ = TimerMode::Stopped;
         }
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         DestroyWindow(h);
@@ -254,10 +288,10 @@ void OverlayWindow::show_overlay(bool visible) {
     ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (visible) {
         dirty_ = true;
-        ensure_timer();
+        set_timer_mode(TimerMode::Active16ms);
         render();
     } else {
-        stop_timer();
+        set_timer_mode(TimerMode::Stopped);
     }
 }
 
@@ -289,7 +323,9 @@ void OverlayWindow::update_window_size() {
     int w = 400, h = 240;
     compute_overlay_size(cfg_, w, h);
     clamp_position_to_virtual_screen(w, h);
-    SetWindowPos(hwnd_, HWND_TOPMOST, cfg_.display.x, cfg_.display.y, w, h,
+    win_w_ = std::max(1, w);
+    win_h_ = std::max(1, h);
+    SetWindowPos(hwnd_, HWND_TOPMOST, cfg_.display.x, cfg_.display.y, win_w_, win_h_,
                  SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
@@ -303,7 +339,7 @@ void OverlayWindow::sync_config_in_memory() {
         AudioCaptureNative::instance().stop();
     }
     dirty_ = true;
-    ensure_timer();
+    set_timer_mode(TimerMode::Active16ms);
     render();
 }
 
@@ -318,7 +354,7 @@ void OverlayWindow::reset_counters() {
     stats_.reset_peak();
     save_profile_counters(base_dir_, cfg_);
     dirty_ = true;
-    ensure_timer();
+    set_timer_mode(TimerMode::Active16ms);
     render();
 }
 
@@ -328,7 +364,7 @@ void OverlayWindow::clear_rain() {
     render();
 }
 
-void OverlayWindow::on_input(const std::string& key_code, bool pressed) {
+void OverlayWindow::on_input(std::string_view key_code, bool pressed) {
     if (!cfg_.enable_listener) return;
 
     if (pressed) {
@@ -384,13 +420,13 @@ void OverlayWindow::on_input(const std::string& key_code, bool pressed) {
     }
 
     if (is_visible()) {
-        ensure_timer();
+        set_timer_mode(TimerMode::Active16ms);
     }
 }
 
 void OverlayWindow::on_timer_tick() {
     if (!hwnd_ || !IsWindowVisible(hwnd_)) {
-        stop_timer();
+        set_timer_mode(TimerMode::Stopped);
         return;
     }
 
@@ -416,15 +452,15 @@ void OverlayWindow::on_timer_tick() {
         }
     }
 
-    RECT rc{};
-    GetWindowRect(hwnd_, &rc);
-    int win_h = std::max(1, static_cast<int>(rc.bottom - rc.top));
-    if (rain_.tick(cfg_.rain, win_h)) animating = true;
+    if (rain_.tick(cfg_.rain, win_h_)) animating = true;
 
-    int cur_kps = stats_.current_kps();
-    if (cur_kps != last_kps_) {
-        last_kps_ = cur_kps;
-        animating = true;
+    stats_.snapshot(cached_kps_, cached_peak_kps_, cached_bpm_);
+    stats_snapshot_fresh_ = true;
+    if (cached_kps_ != last_kps_) {
+        last_kps_ = cached_kps_;
+        if (has_stats_key_) {
+            animating = true;
+        }
     }
 
     // Update visualizer spectrum if any kps_visualizer key exists
@@ -451,10 +487,15 @@ void OverlayWindow::on_timer_tick() {
                 int sr = 48000;
                 bool ok = ac.get_pcm_frame(pcm_scratch_, sr);
                 const bool active_pcm = ok && !pcm_scratch_.empty();
-                spectrum_.process_audio(active_pcm ? pcm_scratch_ : kEmptyPcm, sr, n_bars, smooth, true,
-                                        viz_bars_, viz_peaks_);
-                if (active_pcm || was_active || has_active_bars()) {
-                    animating = true;
+                if (active_pcm || was_active) {
+                    if (active_pcm) {
+                        set_timer_mode(TimerMode::Active16ms);
+                    }
+                    spectrum_.process_audio(active_pcm ? pcm_scratch_ : kEmptyPcm, sr, n_bars, smooth, true,
+                                            viz_bars_, viz_peaks_);
+                    if (active_pcm || was_active || has_active_bars()) {
+                        animating = true;
+                    }
                 }
             } else {
                 auto now = std::chrono::steady_clock::now();
@@ -482,36 +523,33 @@ void OverlayWindow::on_timer_tick() {
         dirty_ = false;
         render();
     }
+    stats_snapshot_fresh_ = false;
 
-    if (!animating && !dirty_ && cur_kps == 0 && !has_audio_visualizer_) {
-        stop_timer();
+    if (!animating && !dirty_ && (!has_stats_key_ || cached_kps_ == 0)) {
+        if (has_audio_visualizer_) {
+            set_timer_mode(TimerMode::AudioIdle100ms);
+        } else {
+            set_timer_mode(TimerMode::Stopped);
+        }
     }
 }
 
 void OverlayWindow::render() {
     if (!hwnd_ || !IsWindowVisible(hwnd_)) return;
 
-    RECT rc{};
-    GetWindowRect(hwnd_, &rc);
-    int w = std::max(1, static_cast<int>(rc.right - rc.left));
-    int h = std::max(1, static_cast<int>(rc.bottom - rc.top));
-
-    HDC screen_dc = GetDC(nullptr);
-    if (!screen_dc) return;
-
-    if (!ensure_surface(screen_dc, w, h)) {
-        ReleaseDC(nullptr, screen_dc);
-        return;
-    }
+    const int w = win_w_;
+    const int h = win_h_;
+    if (!ensure_surface(w, h) || !text_fmt_) return;
 
     {
-        Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(dib_bits_));
-        Gdiplus::Graphics g(&bmp);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+        Gdiplus::Graphics& g = *surface_gfx_;
 
         const auto& bg = cfg_.display.background_color;
         g.Clear(Gdiplus::Color(bg.a, bg.r, bg.g, bg.b));
+
+        Gdiplus::GraphicsPath shared_path;
+        Gdiplus::SolidBrush shared_brush(Gdiplus::Color(0, 0, 0, 0));
+        Gdiplus::Pen shared_pen(Gdiplus::Color(0, 0, 0, 0), 1.0f);
 
         // 1. Draw Key Rain bars behind keys
         for (const auto& bar : rain_.bars()) {
@@ -524,10 +562,10 @@ void OverlayWindow::render() {
             float draw_top = bar.down ? (bar.anchor_y + bw) : (bar.anchor_y - bw - bar.height);
             float r = std::max(0.0f, static_cast<float>(bar.corner_radius) - bw);
 
-            Gdiplus::GraphicsPath path;
-            add_rounded_rect(path, draw_x, draw_top, draw_w, bar.height, r);
-            Gdiplus::SolidBrush brush(Gdiplus::Color(a, bar.color.r, bar.color.g, bar.color.b));
-            g.FillPath(&brush, &path);
+            shared_path.Reset();
+            add_rounded_rect(shared_path, draw_x, draw_top, draw_w, bar.height, r);
+            shared_brush.SetColor(Gdiplus::Color(a, bar.color.r, bar.color.g, bar.color.b));
+            g.FillPath(&shared_brush, &shared_path);
         }
 
         // Precompute aggregate stats once per frame
@@ -539,17 +577,14 @@ void OverlayWindow::render() {
                 if (i < key_states_.size() && key_states_[i].pressed) ++active_count;
             }
         }
-        int cur_kps = 0;
-        int max_kps = 0;
-        int cur_bpm = 0;
-        stats_.snapshot(cur_kps, max_kps, cur_bpm);
+        if (!stats_snapshot_fresh_) {
+            stats_.snapshot(cached_kps_, cached_peak_kps_, cached_bpm_);
+        }
+        stats_snapshot_fresh_ = false;
+        const int cur_kps = cached_kps_;
+        const int max_kps = cached_peak_kps_;
+        const int cur_bpm = cached_bpm_;
 
-        Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
-        fmt.SetFormatFlags(fmt.GetFormatFlags() |
-                           Gdiplus::StringFormatFlagsNoWrap |
-                           Gdiplus::StringFormatFlagsNoClip);
-        fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
-        fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
         static const std::wstring kEmptyWide;
 
         // 2. Draw keys
@@ -560,37 +595,41 @@ void OverlayWindow::render() {
             const std::wstring& wlabel = (i < key_states_.size()) ? key_states_[i].label_wide : kEmptyWide;
 
             RectI r = compute_key_display_rect(k, cfg_.display.grid_size, cfg_.display.key_spacing);
-            float cx = r.x + r.w * 0.5f;
-            float cy = r.y + r.h * 0.5f;
 
-            Gdiplus::GraphicsState state = g.Save();
-            g.TranslateTransform(cx, cy);
-            g.ScaleTransform(scale, scale);
-            g.TranslateTransform(-cx, -cy);
+            const bool need_transform = std::fabs(scale - 1.0f) > 1e-4f;
+            Gdiplus::GraphicsState state = 0;
+            if (need_transform) {
+                float cx = static_cast<float>(r.x) + static_cast<float>(r.w) * 0.5f;
+                float cy = static_cast<float>(r.y) + static_cast<float>(r.h) * 0.5f;
+                state = g.Save();
+                g.TranslateTransform(cx, cy);
+                g.ScaleTransform(scale, scale);
+                g.TranslateTransform(-cx, -cy);
+            }
 
             float bw = static_cast<float>(std::max(0, k.border_width));
             float inset = std::max(0.5f, bw * 0.5f);
             float bg_w = std::max(1.0f, static_cast<float>(r.w) - std::max(1.0f, bw));
             float bg_h = std::max(1.0f, static_cast<float>(r.h) - std::max(1.0f, bw));
-            Gdiplus::GraphicsPath path;
-            add_rounded_rect(path, static_cast<float>(r.x) + inset, static_cast<float>(r.y) + inset,
+            shared_path.Reset();
+            add_rounded_rect(shared_path, static_cast<float>(r.x) + inset, static_cast<float>(r.y) + inset,
                              bg_w, bg_h, static_cast<float>(k.corner_radius));
 
             ColorRGBA fill = is_pressed ? resolve_pressed_bg(k) : k.bg_color;
-            Gdiplus::SolidBrush fill_brush(Gdiplus::Color(fill.a, fill.r, fill.g, fill.b));
-            g.FillPath(&fill_brush, &path);
+            shared_brush.SetColor(Gdiplus::Color(fill.a, fill.r, fill.g, fill.b));
+            g.FillPath(&shared_brush, &shared_path);
 
             if (bw > 0.0f && k.border_color.a > 0) {
-                Gdiplus::Pen border_pen(
-                    Gdiplus::Color(k.border_color.a, k.border_color.r, k.border_color.g, k.border_color.b),
-                    bw);
-                g.DrawPath(&border_pen, &path);
+                shared_pen.SetColor(
+                    Gdiplus::Color(k.border_color.a, k.border_color.r, k.border_color.g, k.border_color.b));
+                shared_pen.SetWidth(bw);
+                g.DrawPath(&shared_pen, &shared_path);
             }
 
             if (k.key_type == "kps_visualizer") {
                 float margin = std::max(bw, 2.0f);
-                float draw_w = std::max(2.0f, r.w - margin * 2.0f);
-                float draw_h = std::max(2.0f, r.h - margin * 2.0f);
+                float draw_w = std::max(2.0f, static_cast<float>(r.w) - margin * 2.0f);
+                float draw_h = std::max(2.0f, static_cast<float>(r.h) - margin * 2.0f);
                 float max_h_pct = std::clamp(k.viz_max_height, 10, 100) / 100.0f;
                 float gap = static_cast<float>(std::max(0, k.viz_bar_gap));
 
@@ -613,8 +652,8 @@ void OverlayWindow::render() {
                 }
 
                 int actual_n = static_cast<int>(viz_draw_bars_.size());
-                float total_gap = gap * std::max(0, actual_n - 1);
-                float bar_w = std::max(1.5f, (draw_w - total_gap) / std::max(1, actual_n));
+                float total_gap = gap * static_cast<float>(std::max(0, actual_n - 1));
+                float bar_w = std::max(1.5f, (draw_w - total_gap) / static_cast<float>(std::max(1, actual_n)));
                 auto clamp_byte = [](int v) -> BYTE {
                     return static_cast<BYTE>(std::clamp(v, 0, 255));
                 };
@@ -716,30 +755,24 @@ void OverlayWindow::render() {
                         for (int s = 0; s < lit; ++s) {
                             float bright = 0.72f + 0.28f * (static_cast<float>(s) / static_cast<float>(std::max(1, max_segs - 1)));
                             float sy = bottom_y - static_cast<float>(s + 1) * step_y + seg_gap;
-                            Gdiplus::Color sc(
+                            shared_brush.SetColor(Gdiplus::Color(
                                 clamp_byte(ca),
                                 clamp_byte(static_cast<int>(cr * bright + 25.0f)),
                                 clamp_byte(static_cast<int>(cg * bright + 25.0f)),
-                                clamp_byte(static_cast<int>(cb * bright + 25.0f)));
-                            Gdiplus::SolidBrush sbrush(sc);
-                            Gdiplus::GraphicsPath sp;
-                            add_rounded_rect(sp, bx, sy, bar_w, seg_h, 1.5f);
-                            g.FillPath(&sbrush, &sp);
+                                clamp_byte(static_cast<int>(cb * bright + 25.0f))));
+                            g.FillRectangle(&shared_brush, bx, sy, bar_w, seg_h);
                         }
                         if (k.viz_show_peaks && static_cast<size_t>(bi) < viz_draw_peaks_.size()) {
                             float pval = std::clamp(viz_draw_peaks_[static_cast<size_t>(bi)], 0.0f, 1.0f);
                             int pk_seg = std::min(max_segs, static_cast<int>(std::round(pval * static_cast<float>(max_segs))));
                             if (pk_seg > lit && pk_seg > 0) {
                                 float py = bottom_y - static_cast<float>(pk_seg) * step_y + seg_gap;
-                                Gdiplus::Color pc(
+                                shared_brush.SetColor(Gdiplus::Color(
                                     clamp_byte(ca + 35),
                                     clamp_byte(cr + 90),
                                     clamp_byte(cg + 90),
-                                    clamp_byte(cb + 90));
-                                Gdiplus::SolidBrush pbrush(pc);
-                                Gdiplus::GraphicsPath pp;
-                                add_rounded_rect(pp, bx, py, bar_w, seg_h, 1.5f);
-                                g.FillPath(&pbrush, &pp);
+                                    clamp_byte(cb + 90)));
+                                g.FillRectangle(&shared_brush, bx, py, bar_w, seg_h);
                             }
                         }
                     }
@@ -771,9 +804,9 @@ void OverlayWindow::render() {
                                 c_top,
                                 c_bot);
                             bbrush.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
-                            Gdiplus::GraphicsPath bp;
-                            add_rounded_rect(bp, bx, by, bar_w, bh, std::min(bar_w * 0.5f, 3.0f));
-                            g.FillPath(&bbrush, &bp);
+                            shared_path.Reset();
+                            add_rounded_rect(shared_path, bx, by, bar_w, bh, std::min(bar_w * 0.5f, 3.0f));
+                            g.FillPath(&bbrush, &shared_path);
                         }
                         if (k.viz_show_peaks && static_cast<size_t>(bi) < viz_draw_peaks_.size() &&
                             viz_draw_peaks_[static_cast<size_t>(bi)] > 0.02f) {
@@ -781,50 +814,53 @@ void OverlayWindow::render() {
                                        draw_h * max_h_pct * std::clamp(viz_draw_peaks_[static_cast<size_t>(bi)], 0.0f, 1.0f) -
                                        cap_h;
                             py = std::clamp(py, top_y, bottom_y - cap_h);
-                            Gdiplus::Color c_peak(
+                            shared_brush.SetColor(Gdiplus::Color(
                                 clamp_byte(ca + 35),
                                 clamp_byte(cr + 95),
                                 clamp_byte(cg + 95),
-                                clamp_byte(cb + 95));
-                            Gdiplus::SolidBrush pbrush(c_peak);
-                            Gdiplus::GraphicsPath pp;
-                            add_rounded_rect(pp, bx, py, bar_w, cap_h, std::min(bar_w * 0.5f, 1.5f));
-                            g.FillPath(&pbrush, &pp);
+                                clamp_byte(cb + 95)));
+                            shared_path.Reset();
+                            add_rounded_rect(shared_path, bx, py, bar_w, cap_h, std::min(bar_w * 0.5f, 1.5f));
+                            g.FillPath(&shared_brush, &shared_path);
                         }
                     }
                 }
                 g.ResetClip();
 
                 if (k.viz_show_name) {
-                    Gdiplus::SolidBrush text_brush(
+                    shared_brush.SetColor(
                         Gdiplus::Color(k.text_color.a, k.text_color.r, k.text_color.g, k.text_color.b));
                     Gdiplus::Font* title_font = get_font(k.font_size, k.font_bold);
                     Gdiplus::RectF label_rect(static_cast<float>(r.x),
                                               static_cast<float>(r.y + k.text_offset_y),
                                               static_cast<float>(r.w),
                                               static_cast<float>(r.h) * 0.4f);
-                    g.DrawString(wlabel.c_str(), -1, title_font, label_rect, &fmt, &text_brush);
+                    g.DrawString(wlabel.c_str(), static_cast<INT>(wlabel.size()), title_font,
+                                 label_rect, text_fmt_.get(), &shared_brush);
                 }
-                g.Restore(state);
+                if (need_transform) g.Restore(state);
                 continue;
             }
 
-            std::string val_str;
+            int val = 0;
+            bool has_val = true;
             if (k.key_type == "normal") {
-                val_str = std::to_string(k.counter);
+                val = k.counter;
             } else if (k.key_type == "kps") {
-                val_str = std::to_string(cur_kps);
+                val = cur_kps;
             } else if (k.key_type == "max_kps") {
-                val_str = std::to_string(max_kps);
+                val = max_kps;
             } else if (k.key_type == "bpm") {
-                val_str = std::to_string(cur_bpm);
+                val = cur_bpm;
             } else if (k.key_type == "total_clicks") {
-                val_str = std::to_string(total_clicks);
+                val = total_clicks;
             } else if (k.key_type == "active_keys_count") {
-                val_str = std::to_string(active_count);
+                val = active_count;
+            } else {
+                has_val = false;
             }
 
-            Gdiplus::SolidBrush text_brush(
+            shared_brush.SetColor(
                 Gdiplus::Color(k.text_color.a, k.text_color.r, k.text_color.g, k.text_color.b));
             Gdiplus::Font* title_font = get_font(k.font_size, k.font_bold);
 
@@ -832,31 +868,41 @@ void OverlayWindow::render() {
                                       static_cast<float>(r.y + k.text_offset_y),
                                       static_cast<float>(r.w),
                                       static_cast<float>(r.h));
-            g.DrawString(wlabel.c_str(), -1, title_font, label_rect, &fmt, &text_brush);
+            g.DrawString(wlabel.c_str(), static_cast<INT>(wlabel.size()), title_font,
+                         label_rect, text_fmt_.get(), &shared_brush);
 
-            if (k.show_counter || k.key_type != "normal") {
-                int fit_size = std::max(4, k.counter_size);
-                Gdiplus::Font* val_font = get_font(fit_size, k.font_bold);
-                std::wstring wval = utf8_to_wide(val_str);
-                const float max_val_w = static_cast<float>(r.w) - 8.0f;
-                if (max_val_w > 0.0f && !wval.empty()) {
-                    Gdiplus::RectF bounds;
-                    const Gdiplus::PointF origin(0.0f, 0.0f);
-                    while (fit_size > 4) {
-                        g.MeasureString(wval.c_str(), static_cast<INT>(wval.size()), val_font, origin, &fmt, &bounds);
-                        if (bounds.Width <= max_val_w) break;
-                        --fit_size;
-                        val_font = get_font(fit_size, k.font_bold);
+            if ((k.show_counter || k.key_type != "normal") && has_val && i < key_states_.size()) {
+                auto& st = key_states_[i];
+                if (val != st.cached_val || st.cached_fit_size == 0) {
+                    st.cached_val = val;
+                    st.cached_val_wide = std::to_wstring(val);
+                    int fit_size = std::max(4, k.counter_size);
+                    Gdiplus::Font* val_font = get_font(fit_size, k.font_bold);
+                    const float max_val_w = static_cast<float>(r.w) - 8.0f;
+                    if (max_val_w > 0.0f && !st.cached_val_wide.empty()) {
+                        Gdiplus::RectF bounds;
+                        const Gdiplus::PointF origin(0.0f, 0.0f);
+                        while (fit_size > 4) {
+                            g.MeasureString(st.cached_val_wide.c_str(),
+                                            static_cast<INT>(st.cached_val_wide.size()),
+                                            val_font, origin, text_fmt_.get(), &bounds);
+                            if (bounds.Width <= max_val_w) break;
+                            --fit_size;
+                            val_font = get_font(fit_size, k.font_bold);
+                        }
                     }
+                    st.cached_fit_size = fit_size;
                 }
+                Gdiplus::Font* val_font = get_font(st.cached_fit_size, k.font_bold);
                 Gdiplus::RectF val_rect(static_cast<float>(r.x + k.counter_offset_x),
                                         static_cast<float>(r.y + k.counter_offset_y),
                                         static_cast<float>(r.w),
                                         static_cast<float>(r.h));
-                g.DrawString(wval.c_str(), -1, val_font, val_rect, &fmt, &text_brush);
+                g.DrawString(st.cached_val_wide.c_str(), static_cast<INT>(st.cached_val_wide.size()),
+                             val_font, val_rect, text_fmt_.get(), &shared_brush);
             }
 
-            g.Restore(state);
+            if (need_transform) g.Restore(state);
         }
     }
 
@@ -867,8 +913,7 @@ void OverlayWindow::render() {
     bf.SourceConstantAlpha = 255;
     bf.AlphaFormat = AC_SRC_ALPHA;
 
-    UpdateLayeredWindow(hwnd_, screen_dc, nullptr, &sz, mem_dc_, &pt_src, 0, &bf, ULW_ALPHA);
-    ReleaseDC(nullptr, screen_dc);
+    UpdateLayeredWindow(hwnd_, nullptr, nullptr, &sz, mem_dc_, &pt_src, 0, &bf, ULW_ALPHA);
 }
 
 LRESULT CALLBACK OverlayWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -950,14 +995,14 @@ LRESULT OverlayWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_DESTROY:
-            stop_timer();
+            set_timer_mode(TimerMode::Stopped);
             PostQuitMessage(0);
             return 0;
 
         case WM_NCDESTROY:
             SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
             hwnd_ = nullptr;
-            timer_running_ = false;
+            timer_mode_ = TimerMode::Stopped;
             return 0;
 
         default:

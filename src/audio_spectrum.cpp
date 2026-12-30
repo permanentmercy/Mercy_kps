@@ -12,8 +12,6 @@
 #include <cstring>
 #include <sstream>
 
-#pragma comment(lib, "ole32.lib")
-
 namespace mercy {
 namespace {
 
@@ -117,13 +115,19 @@ void AudioCaptureNative::start() {
         thread_.join();
     }
 
+    if (stop_event_) {
+        ResetEvent(stop_event_);
+    } else {
+        stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    }
+
     running_.store(true, std::memory_order_release);
     available_.store(false, std::memory_order_release);
+    last_audio_tick_ms_.store(0, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(buf_mutex_);
         ring_.fill(0.0f);
         write_pos_ = 0;
-        has_audio_ = false;
     }
 
     thread_ = std::thread(&AudioCaptureNative::capture_loop, this);
@@ -132,26 +136,30 @@ void AudioCaptureNative::start() {
 void AudioCaptureNative::stop() {
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     running_.store(false, std::memory_order_release);
+    if (stop_event_) {
+        SetEvent(stop_event_);
+    }
     if (thread_.joinable()) {
         thread_.join();
     }
+    if (stop_event_) {
+        CloseHandle(stop_event_);
+        stop_event_ = nullptr;
+    }
     available_.store(false, std::memory_order_release);
+    last_audio_tick_ms_.store(0, std::memory_order_release);
 }
 
 bool AudioCaptureNative::is_active_audio() const {
     if (!available_.load(std::memory_order_acquire)) {
         return false;
     }
-
-    const auto now = std::chrono::steady_clock::now();
-    std::lock_guard<std::mutex> lock(buf_mutex_);
-    if (!has_audio_) {
+    const int64_t last_ms = last_audio_tick_ms_.load(std::memory_order_acquire);
+    if (last_ms == 0) {
         return false;
     }
-
-    const auto elapsed_ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - last_audio_time_).count();
-    return elapsed_ms <= kSilenceTimeoutMs;
+    const int64_t now_ms = static_cast<int64_t>(GetTickCount64());
+    return (now_ms - last_ms) <= kSilenceTimeoutMs;
 }
 
 bool AudioCaptureNative::get_pcm_frame(std::vector<float>& out_pcm, int& out_sample_rate) const {
@@ -159,19 +167,16 @@ bool AudioCaptureNative::get_pcm_frame(std::vector<float>& out_pcm, int& out_sam
     if (!available_.load(std::memory_order_acquire)) {
         return false;
     }
+    const int64_t last_ms = last_audio_tick_ms_.load(std::memory_order_acquire);
+    if (last_ms == 0) {
+        return false;
+    }
+    const int64_t now_ms = static_cast<int64_t>(GetTickCount64());
+    if ((now_ms - last_ms) > kSilenceTimeoutMs) {
+        return false;
+    }
 
-    const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(buf_mutex_);
-    if (!has_audio_) {
-        return false;
-    }
-
-    const auto elapsed_ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - last_audio_time_).count();
-    if (elapsed_ms > kSilenceTimeoutMs) {
-        return false;
-    }
-
     out_pcm.resize(kRingSize);
     if (write_pos_ == 0) {
         std::copy(ring_.begin(), ring_.end(), out_pcm.begin());
@@ -199,25 +204,31 @@ std::vector<float> AudioCaptureNative::get_pcm_frame(int* out_sample_rate) const
 void AudioCaptureNative::push_mono_samples(const float* samples, size_t count) {
     if (!samples || count == 0) return;
 
-    std::lock_guard<std::mutex> lock(buf_mutex_);
-    if (count >= kRingSize) {
-        const float* src = samples + (count - kRingSize);
-        std::copy(src, src + kRingSize, ring_.begin());
-        write_pos_ = 0;
-    } else {
-        const size_t first = std::min(count, kRingSize - write_pos_);
-        std::copy(samples, samples + first, ring_.begin() + static_cast<std::ptrdiff_t>(write_pos_));
-        const size_t rem = count - first;
-        if (rem > 0) {
-            std::copy(samples + first, samples + count, ring_.begin());
+    {
+        std::lock_guard<std::mutex> lock(buf_mutex_);
+        if (count >= kRingSize) {
+            const float* src = samples + (count - kRingSize);
+            std::copy(src, src + kRingSize, ring_.begin());
+            write_pos_ = 0;
+        } else {
+            const size_t first = std::min(count, kRingSize - write_pos_);
+            std::copy(samples, samples + first, ring_.begin() + static_cast<std::ptrdiff_t>(write_pos_));
+            const size_t rem = count - first;
+            if (rem > 0) {
+                std::copy(samples + first, samples + count, ring_.begin());
+            }
+            write_pos_ = (write_pos_ + count) % kRingSize;
         }
-        write_pos_ = (write_pos_ + count) % kRingSize;
     }
-    has_audio_ = true;
-    last_audio_time_ = std::chrono::steady_clock::now();
+    last_audio_tick_ms_.store(static_cast<int64_t>(GetTickCount64()), std::memory_order_release);
 }
 
 void AudioCaptureNative::sleep_interruptible(int total_ms) const {
+    if (total_ms <= 0 || !running_.load(std::memory_order_acquire)) return;
+    if (stop_event_) {
+        WaitForSingleObject(stop_event_, static_cast<DWORD>(total_ms));
+        return;
+    }
     int slept = 0;
     while (running_.load(std::memory_order_acquire) && slept < total_ms) {
         const int step = std::min(50, total_ms - slept);
@@ -334,7 +345,7 @@ void AudioCaptureNative::capture_loop() {
         log_info("audio", "WASAPI loopback started: rate=" + std::to_string(sr) +
                               "Hz, channels=" + std::to_string(channels));
 
-        auto last_packet_audio = std::chrono::steady_clock::now();
+        int64_t last_packet_audio_ms = static_cast<int64_t>(GetTickCount64());
         while (running_.load(std::memory_order_acquire)) {
             UINT32 packet_frames = 0;
             hr = capture_client->GetNextPacketSize(&packet_frames);
@@ -344,10 +355,15 @@ void AudioCaptureNative::capture_loop() {
             }
 
             if (packet_frames == 0) {
-                const auto silent_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                           std::chrono::steady_clock::now() - last_packet_audio)
-                                           .count();
-                Sleep(silent_ms > kSilenceTimeoutMs ? 25u : 5u);
+                const int64_t now_ms = static_cast<int64_t>(GetTickCount64());
+                const DWORD delay_ms = (now_ms - last_packet_audio_ms > kSilenceTimeoutMs) ? 25u : 5u;
+                if (stop_event_) {
+                    if (WaitForSingleObject(stop_event_, delay_ms) == WAIT_OBJECT_0) {
+                        break;
+                    }
+                } else {
+                    Sleep(delay_ms);
+                }
                 continue;
             }
 
@@ -369,14 +385,23 @@ void AudioCaptureNative::capture_loop() {
 
                     if (fmt == SampleFormat::Float32) {
                         const auto* fdata = reinterpret_cast<const float*>(data);
-                        for (UINT32 f = 0; f < num_frames; ++f) {
-                            float sum = 0.0f;
-                            const size_t base = static_cast<size_t>(f) * static_cast<size_t>(channels);
-                            for (int c = 0; c < channels; ++c) {
-                                const float s = fdata[base + static_cast<size_t>(c)];
-                                sum += std::isfinite(s) ? s : 0.0f;
+                        float* dst = mono_scratch.data();
+                        if (channels == 2) {
+                            for (UINT32 f = 0; f < num_frames; ++f) {
+                                const size_t base = static_cast<size_t>(f) * 2u;
+                                dst[f] = 0.5f * (fdata[base] + fdata[base + 1u]);
                             }
-                            mono_scratch[f] = sum * inv_ch;
+                        } else if (channels == 1) {
+                            std::memcpy(dst, fdata, static_cast<size_t>(num_frames) * sizeof(float));
+                        } else {
+                            for (UINT32 f = 0; f < num_frames; ++f) {
+                                float sum = 0.0f;
+                                const size_t base = static_cast<size_t>(f) * static_cast<size_t>(channels);
+                                for (int c = 0; c < channels; ++c) {
+                                    sum += fdata[base + static_cast<size_t>(c)];
+                                }
+                                dst[f] = sum * inv_ch;
+                            }
                         }
                     } else if (fmt == SampleFormat::Int16) {
                         const auto* sdata = reinterpret_cast<const int16_t*>(data);
@@ -403,7 +428,7 @@ void AudioCaptureNative::capture_loop() {
                     }
 
                     push_mono_samples(mono_scratch.data(), mono_scratch.size());
-                    last_packet_audio = std::chrono::steady_clock::now();
+                    last_packet_audio_ms = static_cast<int64_t>(GetTickCount64());
                 }
 
                 hr = capture_client->ReleaseBuffer(num_frames);
@@ -475,6 +500,17 @@ void SpectrumEngineNative::init_fft_tables() {
         twiddle_re_[static_cast<size_t>(k)] = std::cos(angle);
         twiddle_im_[static_cast<size_t>(k)] = std::sin(angle);
     }
+
+    // Gravity falloff LUT: pow(f, 1.65)
+    for (size_t f = 0; f < fall_pow_lut_.size(); ++f) {
+        fall_pow_lut_[f] = std::pow(static_cast<float>(f), 1.65f);
+    }
+
+    // Perceptual gamma LUT: pow(g, 0.82) on [0, 1]
+    for (size_t i = 0; i < gamma_lut_.size(); ++i) {
+        const float g = static_cast<float>(i) / static_cast<float>(gamma_lut_.size() - 1);
+        gamma_lut_[i] = std::pow(g, 0.82f);
+    }
 }
 
 void SpectrumEngineNative::ensure_state(int n_bars) {
@@ -530,7 +566,28 @@ void SpectrumEngineNative::ensure_band_plan(int n_bars, int sample_rate) {
     }
 }
 
-void SpectrumEngineNative::compute_rfft_magnitude(const float* input_1024) {
+void SpectrumEngineNative::ensure_kps_band_plan(int n_bars) {
+    if (kps_plan_n_bars_ == n_bars && !kps_band_plan_.empty()) {
+        return;
+    }
+
+    kps_plan_n_bars_ = n_bars;
+    kps_band_plan_.clear();
+    kps_band_plan_.reserve(static_cast<size_t>(n_bars));
+
+    constexpr int kUsableBins = 96;
+    for (int i = 0; i < n_bars; ++i) {
+        const float f0 = std::pow(static_cast<float>(i) / static_cast<float>(n_bars), 1.3f) *
+                         static_cast<float>(kUsableBins);
+        const float f1 = std::pow(static_cast<float>(i + 1) / static_cast<float>(n_bars), 1.3f) *
+                         static_cast<float>(kUsableBins);
+        const int lo = std::clamp(static_cast<int>(f0), 0, kUsableBins - 1);
+        const int hi = std::clamp(std::max(lo + 1, static_cast<int>(f1)), lo + 1, kUsableBins);
+        kps_band_plan_.emplace_back(lo, hi);
+    }
+}
+
+void SpectrumEngineNative::compute_rfft_power(const float* input_1024) {
     // Apply Hann window + bit-reversal permutation (sanitizing non-finite samples)
     for (int i = 0; i < kFftSize; ++i) {
         const int r = bit_rev_[static_cast<size_t>(i)];
@@ -563,11 +620,10 @@ void SpectrumEngineNative::compute_rfft_magnitude(const float* input_1024) {
         }
     }
 
-    constexpr float kScale = 2.0f / static_cast<float>(kFftSize);
     for (int i = 0; i <= kFftSize / 2; ++i) {
         const float re = fft_re_[static_cast<size_t>(i)];
         const float im = fft_im_[static_cast<size_t>(i)];
-        mag_[static_cast<size_t>(i)] = std::sqrt(re * re + im * im) * kScale;
+        mag_sq_[static_cast<size_t>(i)] = re * re + im * im;
     }
 }
 
@@ -588,38 +644,38 @@ void SpectrumEngineNative::process_audio(const std::vector<float>& pcm,
 
         // Use tail directly if >= kFftSize, otherwise zero-pad front into a stack frame
         if (pcm.size() >= static_cast<size_t>(kFftSize)) {
-            compute_rfft_magnitude(pcm.data() + (pcm.size() - static_cast<size_t>(kFftSize)));
+            compute_rfft_power(pcm.data() + (pcm.size() - static_cast<size_t>(kFftSize)));
         } else {
             std::array<float, kFftSize> frame{};
             const size_t pad = static_cast<size_t>(kFftSize) - pcm.size();
             std::copy(pcm.begin(), pcm.end(), frame.begin() + static_cast<std::ptrdiff_t>(pad));
-            compute_rfft_magnitude(frame.data());
+            compute_rfft_power(frame.data());
         }
 
-        // Logarithmic band extraction with EQ gain
+        // Logarithmic band extraction with deferred sqrt and EQ gain
+        constexpr float kScale = 2.0f / static_cast<float>(kFftSize);
         float frame_max = 0.0f;
         for (int i = 0; i < n_bars; ++i) {
             const auto& bp = band_plan_[static_cast<size_t>(i)];
-            float val = 0.0f;
+            float power = 0.0f;
             if (bp.is_subbin) {
-                val = mag_[static_cast<size_t>(bp.idx0)] * (1.0f - bp.frac) +
-                      mag_[static_cast<size_t>(bp.idx0 + 1)] * bp.frac;
+                power = mag_sq_[static_cast<size_t>(bp.idx0)] * (1.0f - bp.frac) +
+                        mag_sq_[static_cast<size_t>(bp.idx0 + 1)] * bp.frac;
             } else {
                 float sum_sq = 0.0f;
                 const int count = std::max(1, bp.idx1 - bp.idx0);
                 for (int b = bp.idx0; b < bp.idx1; ++b) {
-                    const float m = mag_[static_cast<size_t>(b)];
-                    sum_sq += m * m;
+                    sum_sq += mag_sq_[static_cast<size_t>(b)];
                 }
-                val = std::sqrt(sum_sq / static_cast<float>(count));
+                power = sum_sq / static_cast<float>(count);
             }
-            val *= bp.eq_gain;
+            float val = std::sqrt(std::max(0.0f, power)) * kScale * bp.eq_gain;
             if (!std::isfinite(val)) val = 0.0f;
             raw_bands_[static_cast<size_t>(i)] = val;
             if (val > frame_max) frame_max = val;
         }
 
-        // CAVA Auto-Sensitivity (AGC) with noise floor gate
+        // CAVA Auto-Sensitivity (AGC) with noise floor gate + LUT gamma curve
         if (frame_max > kNoiseFloor) {
             const float scaled_max = frame_max * sens_;
             if (scaled_max > 1.05f) {
@@ -630,8 +686,21 @@ void SpectrumEngineNative::process_audio(const std::vector<float>& pcm,
             sens_ = std::max(1.5f, sens_);
 
             for (float& v : raw_bands_) {
-                const float g = std::max(0.0f, v * sens_ - 0.015f);
-                v = std::min(1.0f, std::pow(g, 0.82f));
+                const float g = v * sens_ - 0.015f;
+                if (g <= 0.0f) {
+                    v = 0.0f;
+                } else if (g >= 1.0f) {
+                    v = 1.0f;
+                } else {
+                    const float pos = g * 256.0f;
+                    const size_t idx = static_cast<size_t>(pos);
+                    if (idx >= 256u) {
+                        v = 1.0f;
+                    } else {
+                        const float frac = pos - static_cast<float>(idx);
+                        v = gamma_lut_[idx] + (gamma_lut_[idx + 1u] - gamma_lut_[idx]) * frac;
+                    }
+                }
             }
         } else {
             std::fill(raw_bands_.begin(), raw_bands_.end(), 0.0f);
@@ -667,24 +736,25 @@ void SpectrumEngineNative::process_kps(const std::vector<double>& recent_ages_se
     }
 
     if (recent_count > 0) {
-        compute_rfft_magnitude(sig.data());
+        ensure_kps_band_plan(n_bars);
+        compute_rfft_power(sig.data());
 
-        // Match Python's usable frequency span (~0.67 Hz to ~64 Hz -> ~96 bins over 1.5 s)
+        // Usable low-frequency KPS span (~0.67 Hz to ~64 Hz -> ~96 bins over 1.5 s)
         constexpr int kUsableBins = 96;
+        constexpr float kScale = 2.0f / static_cast<float>(kFftSize);
+        std::array<float, kUsableBins + 1> kps_mag{};
+        for (int b = 1; b <= kUsableBins; ++b) {
+            kps_mag[static_cast<size_t>(b)] = std::sqrt(mag_sq_[static_cast<size_t>(b)]) * kScale;
+        }
+
         const float kps_scale = std::min(1.0f, static_cast<float>(recent_count) / 14.0f);
 
         float mx = 0.0f;
         for (int i = 0; i < n_bars; ++i) {
-            const float f0 = std::pow(static_cast<float>(i) / static_cast<float>(n_bars), 1.3f) *
-                             static_cast<float>(kUsableBins);
-            const float f1 = std::pow(static_cast<float>(i + 1) / static_cast<float>(n_bars), 1.3f) *
-                             static_cast<float>(kUsableBins);
-            const int lo = std::clamp(static_cast<int>(f0), 0, kUsableBins - 1);
-            const int hi = std::clamp(std::max(lo + 1, static_cast<int>(f1)), lo + 1, kUsableBins);
-
+            const auto [lo, hi] = kps_band_plan_[static_cast<size_t>(i)];
             float sum = 0.0f;
             for (int b = lo; b < hi; ++b) {
-                sum += mag_[static_cast<size_t>(b + 1)];  // skip DC bin 0
+                sum += kps_mag[static_cast<size_t>(b + 1)];  // skip DC bin 0
             }
             const float val = sum / static_cast<float>(hi - lo);
             raw_bands_[static_cast<size_t>(i)] = val;
@@ -752,8 +822,8 @@ void SpectrumEngineNative::apply_physics(std::vector<float>& target,
             prev_peaks_[idx] = cur;
             fall_frames_[idx] = 0;
         } else {
-            fall_frames_[idx] += 1;
-            const float drop = gravity * std::pow(static_cast<float>(fall_frames_[idx]), 1.65f);
+            fall_frames_[idx] = std::min(fall_frames_[idx] + 1, static_cast<int>(fall_pow_lut_.size()) - 1);
+            const float drop = gravity * fall_pow_lut_[static_cast<size_t>(fall_frames_[idx])];
             const float gravity_val = std::max(0.0f, prev_peaks_[idx] - drop);
             cur = std::max(t_val, std::min(cur, gravity_val));
             if (cur <= t_val + 1e-4f) {

@@ -9,7 +9,7 @@ public:
     static void set_language(const std::string& lang);
     static const std::string& language();
     static bool is_zh();
-    static std::wstring w(const char* key);
+    static const std::wstring& w(const char* key);
     static std::wstring utf8_to_wide(const std::string& s);
     static std::string wide_to_utf8(const std::wstring& w);
 

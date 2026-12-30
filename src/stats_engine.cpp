@@ -1,15 +1,25 @@
 #include "stats_engine.hpp"
 
-#include <algorithm>
-#include <cmath>
-
 namespace mercy {
 
+StatsEngine::StatsEngine() : ring_(256) {}
+
 void StatsEngine::record_press() {
-    auto now = Clock::now();
-    timestamps_.push_back(now);
+    const auto now = Clock::now();
     prune(now);
-    int cur = static_cast<int>(timestamps_.size());
+    if (count_ == ring_.size()) {
+        const size_t old_cap = ring_.size();
+        const size_t new_cap = old_cap > 0 ? old_cap * 2 : 256;
+        std::vector<Clock::time_point> grown(new_cap);
+        for (size_t i = 0; i < count_; ++i) {
+            grown[i] = ring_[(head_ + i) % old_cap];
+        }
+        ring_ = std::move(grown);
+        head_ = 0;
+    }
+    ring_[(head_ + count_) % ring_.size()] = now;
+    ++count_;
+    const int cur = static_cast<int>(count_);
     if (cur > peak_kps_) peak_kps_ = cur;
 }
 
@@ -19,18 +29,23 @@ void StatsEngine::reset_peak() {
 
 void StatsEngine::prune(Clock::time_point now) {
     const auto cutoff = now - std::chrono::seconds(1);
-    while (!timestamps_.empty() && timestamps_.front() < cutoff) {
-        timestamps_.pop_front();
+    const size_t cap = ring_.size();
+    while (count_ > 0 && ring_[head_] < cutoff) {
+        head_ = (head_ + 1) % cap;
+        --count_;
+    }
+    if (count_ == 0) {
+        head_ = 0;
     }
 }
 
 int StatsEngine::current_kps() {
     prune(Clock::now());
-    return static_cast<int>(timestamps_.size());
+    return static_cast<int>(count_);
 }
 
 int StatsEngine::peak_kps() {
-    int cur = current_kps();
+    const int cur = current_kps();
     if (cur > peak_kps_) peak_kps_ = cur;
     return peak_kps_;
 }
@@ -41,7 +56,7 @@ int StatsEngine::current_bpm() {
 
 void StatsEngine::snapshot(int& out_kps, int& out_peak, int& out_bpm) {
     prune(Clock::now());
-    const int cur = static_cast<int>(timestamps_.size());
+    const int cur = static_cast<int>(count_);
     if (cur > peak_kps_) peak_kps_ = cur;
     out_kps = cur;
     out_peak = peak_kps_;

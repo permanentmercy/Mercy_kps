@@ -14,7 +14,10 @@
 
 namespace mercy {
 
-struct EditorFontCache;
+namespace ui {
+struct FontCache;
+}
+using EditorFontCache = ui::FontCache;
 
 class EditorWindow {
 public:
@@ -53,10 +56,14 @@ private:
     LRESULT handle_message(UINT msg, WPARAM wParam, LPARAM lParam);
 
     // Layout & rendering
+    struct CheckerBrushCache;
+
     void recompute_layout();
     void sync_edit_controls();
     void ensure_backbuffer(HDC hdc, int w, int h);
     void release_backbuffer();
+    void invalidate_ctrl_panel(int ctrl_id);
+    void update_profile_label();
     void paint();
     void paint_titlebar(void* g_ptr);
     void paint_sidebar(void* g_ptr);
@@ -110,6 +117,9 @@ private:
     HBRUSH edit_bg_brush_ = nullptr;
     ULONG_PTR gdip_token_ = 0;
     std::unique_ptr<EditorFontCache> font_cache_;
+    std::unique_ptr<CheckerBrushCache> checker_cache_;
+    std::string cached_profile_path_;
+    std::wstring cached_profile_label_;
 
     HDC back_dc_ = nullptr;
     HBITMAP back_bmp_ = nullptr;

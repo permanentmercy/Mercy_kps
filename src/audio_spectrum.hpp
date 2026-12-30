@@ -1,11 +1,14 @@
 #pragma once
 
+#include <windows.h>
+
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace mercy {
@@ -44,14 +47,14 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> available_{false};
     std::atomic<int> sample_rate_{48000};
+    std::atomic<int64_t> last_audio_tick_ms_{0};
+    HANDLE stop_event_ = nullptr;
     std::mutex lifecycle_mutex_;
     std::thread thread_;
 
     mutable std::mutex buf_mutex_;
     std::array<float, kRingSize> ring_{};
     size_t write_pos_ = 0;
-    bool has_audio_ = false;
-    std::chrono::steady_clock::time_point last_audio_time_{};
 };
 
 class SpectrumEngineNative {
@@ -91,30 +94,35 @@ private:
     void init_fft_tables();
     void ensure_state(int n_bars);
     void ensure_band_plan(int n_bars, int sample_rate);
-    void compute_rfft_magnitude(const float* input_1024);
+    void ensure_kps_band_plan(int n_bars);
+    void compute_rfft_power(const float* input_1024);
     void apply_physics(std::vector<float>& target,
                        float smoothing,
                        bool monstercat,
                        std::vector<float>& out_bars,
                        std::vector<float>& out_peaks);
 
-    // Precomputed 1024-pt Hann window & Radix-2 Cooley-Tukey tables
+    // Precomputed 1024-pt Hann window, Radix-2 Cooley-Tukey tables, & power LUTs
     std::array<float, kFftSize> hann_window_{};
     std::array<int, kFftSize> bit_rev_{};
     std::array<float, kFftSize / 2> twiddle_re_{};
     std::array<float, kFftSize / 2> twiddle_im_{};
+    std::array<float, 128> fall_pow_lut_{};
+    std::array<float, 257> gamma_lut_{};
 
     // Scratch buffers
     std::array<float, kFftSize> fft_re_{};
     std::array<float, kFftSize> fft_im_{};
-    std::array<float, kFftSize / 2 + 1> mag_{};
+    std::array<float, kFftSize / 2 + 1> mag_sq_{};
     std::vector<float> raw_bands_;
     std::vector<float> mc_scratch_;
 
-    // Cached logarithmic band plan
+    // Cached logarithmic band plans
     int plan_n_bars_ = 0;
     int plan_sample_rate_ = 0;
     std::vector<BandPlanItem> band_plan_;
+    int kps_plan_n_bars_ = 0;
+    std::vector<std::pair<int, int>> kps_band_plan_;
 
     // CAVA autosens AGC & bar physics state
     float sens_ = 12.0f;

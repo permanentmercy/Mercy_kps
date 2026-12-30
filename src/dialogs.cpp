@@ -2,6 +2,7 @@
 
 #include "i18n.hpp"
 #include "theme.hpp"
+#include "ui_primitives.hpp"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -15,165 +16,47 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
-
-#pragma comment(lib, "comdlg32.lib")
-#pragma comment(lib, "advapi32.lib")
 
 namespace mercy {
 namespace {
 
 using namespace mercy::theme;
+using namespace mercy::ui;
 
-struct GdipScope {
-    ULONG_PTR token = 0;
-    GdipScope() {
-        Gdiplus::GdiplusStartupInput in;
-        Gdiplus::GdiplusStartup(&token, &in, nullptr);
-    }
-    ~GdipScope() {
-        if (token) Gdiplus::GdiplusShutdown(token);
-    }
-};
-
-constexpr const wchar_t* kUiFontName = L"Segoe UI";
-
-bool pt_in_rect(int x, int y, const RECT& r) {
-    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-}
-
-Gdiplus::RectF to_rectf(const RECT& r) {
-    return Gdiplus::RectF(
-        static_cast<Gdiplus::REAL>(r.left),
-        static_cast<Gdiplus::REAL>(r.top),
-        static_cast<Gdiplus::REAL>(r.right - r.left),
-        static_cast<Gdiplus::REAL>(r.bottom - r.top));
-}
-
-void add_round_rect(Gdiplus::GraphicsPath& path, Gdiplus::RectF r, Gdiplus::REAL radius) {
-    Gdiplus::REAL d = radius * 2.0f;
-    if (d > r.Width) d = r.Width;
-    if (d > r.Height) d = r.Height;
-    if (d <= 0.5f) {
-        path.AddRectangle(r);
-        return;
-    }
-    path.AddArc(r.X, r.Y, d, d, 180.0f, 90.0f);
-    path.AddArc(r.X + r.Width - d, r.Y, d, d, 270.0f, 90.0f);
-    path.AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0.0f, 90.0f);
-    path.AddArc(r.X, r.Y + r.Height - d, d, d, 90.0f, 90.0f);
-    path.CloseFigure();
-}
-
-void fill_round_rect(Gdiplus::Graphics& g, const RECT& rc, float radius, Gdiplus::Color fill) {
-    Gdiplus::GraphicsPath path;
-    add_round_rect(path, to_rectf(rc), radius);
-    Gdiplus::SolidBrush brush(fill);
-    g.FillPath(&brush, &path);
-}
-
-void stroke_round_rect(Gdiplus::Graphics& g, const RECT& rc, float radius, Gdiplus::Color stroke, float width = 1.0f) {
-    Gdiplus::GraphicsPath path;
-    Gdiplus::RectF rf = to_rectf(rc);
-    rf.X += 0.5f;
-    rf.Y += 0.5f;
-    rf.Width = std::max(0.0f, rf.Width - 1.0f);
-    rf.Height = std::max(0.0f, rf.Height - 1.0f);
-    add_round_rect(path, rf, radius);
-    Gdiplus::Pen pen(stroke, width);
-    g.DrawPath(&pen, &path);
-}
-
-void draw_text(Gdiplus::Graphics& g,
-               const std::wstring& text,
-               const RECT& rc,
-               float size_px,
-               bool bold,
-               Gdiplus::Color color,
-               Gdiplus::StringAlignment h_align = Gdiplus::StringAlignmentNear,
-               Gdiplus::StringAlignment v_align = Gdiplus::StringAlignmentCenter) {
-    Gdiplus::FontFamily family(kUiFontName);
-    Gdiplus::Font font(&family, size_px, bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::SolidBrush brush(color);
-    Gdiplus::StringFormat fmt;
-    fmt.SetAlignment(h_align);
-    fmt.SetLineAlignment(v_align);
-    fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
-    fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-    Gdiplus::RectF rf = to_rectf(rc);
-    g.DrawString(text.c_str(), -1, &font, rf, &fmt, &brush);
-}
-
-void draw_close_button(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool pressed) {
-    if (pressed) {
-        fill_round_rect(g, rc, 6.0f, gdip(kClosePressed));
-    } else if (hovered) {
-        fill_round_rect(g, rc, 6.0f, gdip(kCloseHover));
-    }
-    const float cx = static_cast<float>(rc.left + rc.right) * 0.5f;
-    const float cy = static_cast<float>(rc.top + rc.bottom) * 0.5f;
-    const float half = 4.5f;
-    Gdiplus::Pen pen(gdip((hovered || pressed) ? kTextPrimary : kTextMuted), 1.5f);
-    pen.SetStartCap(Gdiplus::LineCapRound);
-    pen.SetEndCap(Gdiplus::LineCapRound);
-    g.DrawLine(&pen, cx - half, cy - half, cx + half, cy + half);
-    g.DrawLine(&pen, cx + half, cy - half, cx - half, cy + half);
-}
-
-void draw_checkbox(Gdiplus::Graphics& g, const RECT& box, bool checked, bool hovered) {
-    if (checked) {
-        fill_round_rect(g, box, 5.0f, gdip(kAccent));
-        Gdiplus::Pen pen(gdip(kAccentFg), 2.0f);
-        pen.SetStartCap(Gdiplus::LineCapRound);
-        pen.SetEndCap(Gdiplus::LineCapRound);
-        pen.SetLineJoin(Gdiplus::LineJoinRound);
-        const float x = static_cast<float>(box.left);
-        const float y = static_cast<float>(box.top);
-        const float w = static_cast<float>(box.right - box.left);
-        const float h = static_cast<float>(box.bottom - box.top);
-        Gdiplus::PointF pts[3] = {
-            {x + w * 0.22f, y + h * 0.52f},
-            {x + w * 0.43f, y + h * 0.73f},
-            {x + w * 0.78f, y + h * 0.28f},
-        };
-        g.DrawLines(&pen, pts, 3);
-    } else {
-        fill_round_rect(g, box, 5.0f, gdip(kBgBase));
-        stroke_round_rect(g, box, 5.0f, gdip(hovered ? kTextMuted : kBorderStrong));
-    }
-}
-
-void draw_primary_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
-                         float radius, bool hovered, bool pressed, float font_size = 12.5f) {
+void draw_primary_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
+                         std::wstring_view label, float radius, bool hovered, bool pressed,
+                         float font_size = 12.5f) {
     const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
     fill_round_rect(g, rc, radius, gdip(bg));
-    draw_text(g, label, rc, font_size, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+    draw_text(g, font_cache, label, rc, font_size, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
 }
 
-void draw_secondary_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
-                           float radius, bool hovered, bool pressed, bool disabled = false,
-                           float font_size = 12.5f) {
+void draw_secondary_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
+                           std::wstring_view label, float radius, bool hovered, bool pressed,
+                           bool disabled = false, float font_size = 12.5f) {
     if (disabled) {
         fill_round_rect(g, rc, radius, gdip(kBgElevated));
         stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
-        draw_text(g, label, rc, font_size, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
+        draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
         return;
     }
     const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
     const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
     fill_round_rect(g, rc, radius, gdip(bg));
     stroke_round_rect(g, rc, radius, gdip(bd));
-    draw_text(g, label, rc, font_size, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+    draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
 }
 
-void draw_danger_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
-                        float radius, bool hovered, bool pressed, bool disabled = false,
-                        float font_size = 12.5f) {
+void draw_danger_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
+                        std::wstring_view label, float radius, bool hovered, bool pressed,
+                        bool disabled = false, float font_size = 12.5f) {
     if (disabled) {
         fill_round_rect(g, rc, radius, gdip(kBgElevated));
         stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
-        draw_text(g, label, rc, font_size, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
+        draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
         return;
     }
     const COLORREF bg = pressed ? kDangerBgPressed : (hovered ? kDangerBgHover : kDangerBg);
@@ -181,88 +64,34 @@ void draw_danger_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring
     const COLORREF fg = pressed ? kDangerFg : (hovered ? kDangerFgHover : kDangerFg);
     fill_round_rect(g, rc, radius, gdip(bg));
     stroke_round_rect(g, rc, radius, gdip(bd));
-    draw_text(g, label, rc, font_size, false, gdip(fg), Gdiplus::StringAlignmentCenter);
+    draw_text(g, font_cache, label, rc, font_size, false, gdip(fg), Gdiplus::StringAlignmentCenter);
 }
 
-void draw_segmented_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
-                           bool checked, bool hovered, bool pressed, float font_size = 12.0f) {
+void draw_segmented_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
+                           std::wstring_view label, bool checked, bool hovered, bool pressed,
+                           float font_size = 12.0f) {
     if (checked) {
         const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
         fill_round_rect(g, rc, 6.0f, gdip(bg));
-        draw_text(g, label, rc, font_size, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
+        draw_text(g, font_cache, label, rc, font_size, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
     } else {
         const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
         const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
         fill_round_rect(g, rc, 6.0f, gdip(bg));
         stroke_round_rect(g, rc, 6.0f, gdip(bd));
-        draw_text(g, label, rc, font_size, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+        draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
     }
 }
 
-void draw_tile_button(Gdiplus::Graphics& g, const RECT& rc, const std::wstring& label,
-                      float radius, bool hovered, bool pressed, float font_size = 12.0f) {
+void draw_tile_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
+                      std::wstring_view label, float radius, bool hovered, bool pressed,
+                      float font_size = 12.0f) {
     const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
     const COLORREF bd = (hovered || pressed) ? kBorderFocus : kBorderDefault;
     const COLORREF fg = (hovered || pressed) ? kTextPrimary : kTextSecondary;
     fill_round_rect(g, rc, radius, gdip(bg));
     stroke_round_rect(g, rc, radius, gdip(bd));
-    draw_text(g, label, rc, font_size, false, gdip(fg), Gdiplus::StringAlignmentCenter);
-}
-
-POINT center_on_parent(HWND parent, int w, int h) {
-    RECT ref{};
-    if (parent && IsWindow(parent)) {
-        GetWindowRect(parent, &ref);
-    } else {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &ref, 0);
-    }
-    int x = ref.left + ((ref.right - ref.left) - w) / 2;
-    int y = ref.top + ((ref.bottom - ref.top) - h) / 2;
-
-    HMONITOR mon = MonitorFromPoint({x + w / 2, y + h / 2}, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-    if (GetMonitorInfoW(mon, &mi)) {
-        x = std::clamp(x, static_cast<int>(mi.rcWork.left), static_cast<int>(mi.rcWork.right) - w);
-        y = std::clamp(y, static_cast<int>(mi.rcWork.top), static_cast<int>(mi.rcWork.bottom) - h);
-    }
-    return {x, y};
-}
-
-void run_modal_loop(HWND hwnd, HWND parent, bool& done) {
-    if (parent && IsWindow(parent)) {
-        EnableWindow(parent, FALSE);
-    }
-    ShowWindow(hwnd, SW_SHOW);
-    UpdateWindow(hwnd);
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
-
-    MSG msg{};
-    bool repost_quit = false;
-    WPARAM quit_code = 0;
-    while (!done && IsWindow(hwnd)) {
-        BOOL ret = GetMessageW(&msg, nullptr, 0, 0);
-        if (ret == 0) {
-            repost_quit = true;
-            quit_code = msg.wParam;
-            break;
-        }
-        if (ret < 0) break;
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-
-    if (parent && IsWindow(parent)) {
-        EnableWindow(parent, TRUE);
-        SetForegroundWindow(parent);
-    }
-    if (IsWindow(hwnd)) {
-        DestroyWindow(hwnd);
-    }
-    if (repost_quit) {
-        PostQuitMessage(static_cast<int>(quit_code));
-    }
+    draw_text(g, font_cache, label, rc, font_size, false, gdip(fg), Gdiplus::StringAlignmentCenter);
 }
 
 std::pair<std::string, std::string> vk_to_code_and_label(WPARAM wParam, LPARAM lParam) {
@@ -342,7 +171,7 @@ std::pair<std::string, std::string> vk_to_code_and_label(WPARAM wParam, LPARAM l
 // 1. Add Key Dialog
 // ============================================================================
 
-struct AddKeyDialogState {
+struct AddKeyDialogState final : public FramelessDialogBase {
     static constexpr int kW = 440;
     static constexpr int kH = 392;
     static constexpr int kMarginX = 20;
@@ -350,11 +179,47 @@ struct AddKeyDialogState {
     static constexpr int kHeaderDragH = 48;
 
     AddKeyResult result;
-    bool done = false;
-    int hover_id = -1;  // 0=close, 10..15=special tiles, 20..24=mouse buttons
-    int pressed_id = -1;
-    bool close_pressed = false;
-    bool tracking_mouse = false;
+    // hover_id: 0=close, 10..15=special tiles, 20..24=mouse buttons
+
+    int header_drag_height() const override { return kHeaderDragH; }
+    void on_close_requested() override {
+        result.accepted = false;
+        done = true;
+    }
+    bool on_key_down(HWND, UINT, WPARAM wParam, LPARAM lParam) override {
+        if (wParam == VK_ESCAPE) {
+            on_close_requested();
+            return true;
+        }
+        auto [code, label] = vk_to_code_and_label(wParam, lParam);
+        if (!code.empty()) {
+            result.accepted = true;
+            result.key_type = "normal";
+            result.key_code = std::move(code);
+            result.display_name = std::move(label);
+            done = true;
+        }
+        return true;
+    }
+    void on_click(HWND, int id) override {
+        if (id == 0) {
+            on_close_requested();
+        } else if (id >= 10 && id < 16) {
+            const auto& t = tiles[static_cast<size_t>(id - 10)];
+            result.accepted = true;
+            result.key_type = t.key_type;
+            result.key_code.clear();
+            result.display_name = t.display_name;
+            done = true;
+        } else if (id >= 20 && id < 25) {
+            const auto& m = mouse_btns[static_cast<size_t>(id - 20)];
+            result.accepted = true;
+            result.key_type = "normal";
+            result.key_code = m.key_code;
+            result.display_name = m.display_name;
+            done = true;
+        }
+    }
 
     struct Tile {
         const char* i18n_key;
@@ -436,9 +301,12 @@ struct AddKeyDialogState {
     void paint(HWND hwnd) {
         PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, kW, kH);
-        HGDIOBJ old = SelectObject(mem, bmp);
+        HDC mem = ensure_backbuffer(hdc, kW, kH);
+        if (!mem) {
+            EndPaint(hwnd, &ps);
+            return;
+        }
+        FontCache* fc = font_cache_.get();
 
         {
             Gdiplus::Graphics g(mem);
@@ -455,8 +323,8 @@ struct AddKeyDialogState {
             // Prompt directly on #111114
             RECT rc_p1{kMarginX, 46, kW - kMarginX, 72};
             RECT rc_p2{kMarginX, 74, kW - kMarginX, 92};
-            draw_text(g, I18n::w("add_key_prompt"), rc_p1, 15.0f, true, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
-            draw_text(g, I18n::w("add_key_esc"), rc_p2, 11.0f, false, gdip(kTextDim), Gdiplus::StringAlignmentCenter);
+            draw_text(g, fc, I18n::w("add_key_prompt"), rc_p1, 15.0f, true, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
+            draw_text(g, fc, I18n::w("add_key_esc"), rc_p2, 11.0f, false, gdip(kTextDim), Gdiplus::StringAlignmentCenter);
 
             // Divider 1
             Gdiplus::Pen div_pen(gdip(kBorderCard), 1.0f);
@@ -464,14 +332,14 @@ struct AddKeyDialogState {
 
             // Special widgets label & 2x3 tiles
             RECT rc_sp_lbl{kMarginX, div1_y + 14, kW - kMarginX, div1_y + 32};
-            draw_text(g, I18n::w("add_special"), rc_sp_lbl, 12.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
+            draw_text(g, fc, I18n::w("add_special"), rc_sp_lbl, 12.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
 
             for (int i = 0; i < 6; ++i) {
                 const auto& t = tiles[static_cast<size_t>(i)];
                 const int tid = 10 + i;
                 const bool hov = (hover_id == tid);
                 const bool prs = (pressed_id == tid && hov);
-                draw_tile_button(g, t.rc, I18n::w(t.i18n_key), 8.0f, hov, prs, 12.0f);
+                draw_tile_button(g, fc, t.rc, I18n::w(t.i18n_key), 8.0f, hov, prs, 12.0f);
             }
 
             // Divider 2
@@ -479,141 +347,21 @@ struct AddKeyDialogState {
 
             // Mouse buttons label & 5-button row
             RECT rc_ms_lbl{kMarginX, div2_y + 14, kW - kMarginX, div2_y + 32};
-            draw_text(g, I18n::w("add_mouse"), rc_ms_lbl, 12.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
+            draw_text(g, fc, I18n::w("add_mouse"), rc_ms_lbl, 12.0f, false, gdip(kTextMuted), Gdiplus::StringAlignmentCenter);
 
             for (int i = 0; i < 5; ++i) {
                 const auto& m = mouse_btns[static_cast<size_t>(i)];
                 const int mid = 20 + i;
                 const bool hov = (hover_id == mid);
                 const bool prs = (pressed_id == mid && hov);
-                draw_tile_button(g, m.rc, I18n::w(m.i18n_key), 6.0f, hov, prs, 12.0f);
+                draw_tile_button(g, fc, m.rc, I18n::w(m.i18n_key), 6.0f, hov, prs, 12.0f);
             }
         }
 
         BitBlt(hdc, 0, 0, kW, kH, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
         EndPaint(hwnd, &ps);
     }
 };
-
-LRESULT CALLBACK add_key_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    auto* st = reinterpret_cast<AddKeyDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (msg == WM_NCCREATE) {
-        auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
-        return TRUE;
-    }
-    if (!st) return DefWindowProcW(hwnd, msg, wParam, lParam);
-
-    switch (msg) {
-        case WM_ERASEBKGND:
-            return 1;
-        case WM_PAINT:
-            st->paint(hwnd);
-            return 0;
-        case WM_KEYDOWN:
-        case WM_SYSKEYDOWN: {
-            if (wParam == VK_ESCAPE) {
-                st->result.accepted = false;
-                st->done = true;
-                return 0;
-            }
-            auto [code, label] = vk_to_code_and_label(wParam, lParam);
-            if (!code.empty()) {
-                st->result.accepted = true;
-                st->result.key_type = "normal";
-                st->result.key_code = std::move(code);
-                st->result.display_name = std::move(label);
-                st->done = true;
-            }
-            return 0;
-        }
-        case WM_MOUSEMOVE: {
-            if (!st->tracking_mouse) {
-                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
-                TrackMouseEvent(&tme);
-                st->tracking_mouse = true;
-            }
-            int id = st->hit_test(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            if (id != st->hover_id) {
-                st->hover_id = id;
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            return 0;
-        }
-        case WM_MOUSELEAVE:
-            st->tracking_mouse = false;
-            st->hover_id = -1;
-            st->pressed_id = -1;
-            st->close_pressed = false;
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        case WM_LBUTTONDOWN: {
-            int x = GET_X_LPARAM(lParam);
-            int y = GET_Y_LPARAM(lParam);
-            int id = st->hit_test(x, y);
-            st->pressed_id = id;
-            if (id == 0) {
-                st->close_pressed = true;
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (id >= 0) {
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (y < AddKeyDialogState::kHeaderDragH) {
-                ReleaseCapture();
-                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-                return 0;
-            }
-            return 0;
-        }
-        case WM_LBUTTONUP: {
-            int x = GET_X_LPARAM(lParam);
-            int y = GET_Y_LPARAM(lParam);
-            int id = st->hit_test(x, y);
-            int prev_pressed = st->pressed_id;
-            st->pressed_id = -1;
-            st->close_pressed = false;
-            if (id < 0 || id != prev_pressed) {
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (id == 0) {
-                st->result.accepted = false;
-                st->done = true;
-            } else if (id >= 10 && id < 16) {
-                const auto& t = st->tiles[static_cast<size_t>(id - 10)];
-                st->result.accepted = true;
-                st->result.key_type = t.key_type;
-                st->result.key_code.clear();
-                st->result.display_name = t.display_name;
-                st->done = true;
-            } else if (id >= 20 && id < 25) {
-                const auto& m = st->mouse_btns[static_cast<size_t>(id - 20)];
-                st->result.accepted = true;
-                st->result.key_type = "normal";
-                st->result.key_code = m.key_code;
-                st->result.display_name = m.display_name;
-                st->done = true;
-            }
-            return 0;
-        }
-        case WM_CLOSE:
-            st->result.accepted = false;
-            st->done = true;
-            return 0;
-        case WM_DESTROY:
-            st->done = true;
-            return 0;
-        default:
-            break;
-    }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
-}
 
 // ============================================================================
 // 2. Settings Dialog
@@ -689,7 +437,7 @@ bool write_autostart_registry(bool enabled) {
     return ok;
 }
 
-struct SettingsDialogState {
+struct SettingsDialogState final : public FramelessDialogBase {
     static constexpr int kW = 560;
     static constexpr int kMarginX = 22;
     static constexpr int kMarginY = 18;
@@ -700,13 +448,60 @@ struct SettingsDialogState {
     std::function<void()> on_changed;
 
     std::vector<MonitorEntry> monitors;
+    std::vector<std::wstring> monitor_labels;
+    std::wstring version_text;
     bool changed = false;
-    bool done = false;
-    int hover_id = -1;  // 0=close, 1=zh, 2=en, 3=autostart, 4=close_btn, 100+i=monitor i
-    int pressed_id = -1;
-    bool close_pressed = false;
-    bool tracking_mouse = false;
+    // hover_id: 0=close, 1=zh, 2=en, 3=autostart, 4=close_btn, 100+i=monitor i
     int height = 340;
+
+    void rebuild_monitor_labels() {
+        monitor_labels.clear();
+        monitor_labels.reserve(monitors.size());
+        const bool is_zh = I18n::is_zh();
+        for (size_t i = 0; i < monitors.size(); ++i) {
+            const auto& m = monitors[i];
+            const int mw = static_cast<int>(m.rc_monitor.right - m.rc_monitor.left);
+            const int mh = static_cast<int>(m.rc_monitor.bottom - m.rc_monitor.top);
+            monitor_labels.push_back(
+                (is_zh ? L"屏幕 " : L"Monitor ") + std::to_wstring(i + 1) +
+                L" · " + std::to_wstring(mw) + L"×" + std::to_wstring(mh));
+        }
+    }
+
+    int header_drag_height() const override { return kHeaderDragH; }
+    void on_click(HWND hwnd, int id) override {
+        if (id == 0 || id == 4) {
+            done = true;
+        } else if (id == 1 || id == 2) {
+            std::string new_lang = (id == 1) ? "zh_CN" : "en_US";
+            if (cfg.language != new_lang) {
+                cfg.language = new_lang;
+                I18n::set_language(new_lang);
+                rebuild_monitor_labels();
+                save_app_config_state(base_dir, cfg);
+                changed = true;
+                if (on_changed) on_changed();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        } else if (id == 3) {
+            bool next = !cfg.autostart_enabled;
+            if (write_autostart_registry(next)) {
+                cfg.autostart_enabled = next;
+                save_app_config_state(base_dir, cfg);
+                changed = true;
+                if (on_changed) on_changed();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        } else if (id >= 100 && static_cast<size_t>(id - 100) < monitors.size()) {
+            const auto& m = monitors[static_cast<size_t>(id - 100)];
+            cfg.display.x = m.rc_work.left + 80;
+            cfg.display.y = m.rc_work.top + 80;
+            save_app_config_state(base_dir, cfg);
+            changed = true;
+            if (on_changed) on_changed();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+    }
 
     RECT rc_title{};
     RECT rc_close{};
@@ -728,6 +523,8 @@ struct SettingsDialogState {
     SettingsDialogState(const std::filesystem::path& bd, AppConfig& c, std::function<void()> cb)
         : base_dir(bd), cfg(c), on_changed(std::move(cb)) {
         monitors = enum_monitors();
+        version_text = L"v" + I18n::utf8_to_wide(MERCYKPS_VERSION_STR);
+        rebuild_monitor_labels();
         cfg.autostart_enabled = read_autostart_registry();
         layout();
     }
@@ -820,9 +617,12 @@ struct SettingsDialogState {
     void paint(HWND hwnd) {
         PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, kW, height);
-        HGDIOBJ old = SelectObject(mem, bmp);
+        HDC mem = ensure_backbuffer(hdc, kW, height);
+        if (!mem) {
+            EndPaint(hwnd, &ps);
+            return;
+        }
+        FontCache* fc = font_cache_.get();
 
         {
             Gdiplus::Graphics g(mem);
@@ -833,11 +633,11 @@ struct SettingsDialogState {
             g.FillRectangle(&bg, 0, 0, kW, height);
 
             // Header (no divider line)
-            draw_text(g, I18n::w("settings"), rc_title, 15.0f, true, gdip(kTextPrimary));
+            draw_text(g, fc, I18n::w("settings"), rc_title, 15.0f, true, gdip(kTextPrimary));
             draw_close_button(g, rc_close, hover_id == 0, close_pressed);
 
             // Section label above single card
-            draw_text(g, I18n::w("general_settings"), rc_sec_lbl, 12.0f, true, gdip(kTextMuted));
+            draw_text(g, fc, I18n::w("general_settings"), rc_sec_lbl, 12.0f, true, gdip(kTextMuted));
 
             // Single elevated card
             fill_round_rect(g, rc_card, 10.0f, gdip(kBgElevated));
@@ -846,16 +646,16 @@ struct SettingsDialogState {
             const bool is_zh = I18n::is_zh();
 
             // Row 1: Language
-            draw_text(g, I18n::w("language"), rc_lang_lbl, 13.0f, false, gdip(kTextSecondary));
-            draw_segmented_button(g, rc_btn_zh, L"简体中文", is_zh, hover_id == 1, pressed_id == 1 && hover_id == 1, 12.0f);
-            draw_segmented_button(g, rc_btn_en, L"English", !is_zh, hover_id == 2, pressed_id == 2 && hover_id == 2, 12.0f);
+            draw_text(g, fc, I18n::w("language"), rc_lang_lbl, 13.0f, false, gdip(kTextSecondary));
+            draw_segmented_button(g, fc, rc_btn_zh, L"简体中文", is_zh, hover_id == 1, pressed_id == 1 && hover_id == 1, 12.0f);
+            draw_segmented_button(g, fc, rc_btn_en, L"English", !is_zh, hover_id == 2, pressed_id == 2 && hover_id == 2, 12.0f);
 
             // Card internal dividers
             Gdiplus::Pen card_div(gdip(kBorderCard), 1.0f);
             g.DrawLine(&card_div, static_cast<int>(rc_card.left) + 16, div1_y, static_cast<int>(rc_card.right) - 16, div1_y);
 
             // Row 2: Overlay Monitor
-            draw_text(g, is_zh ? L"浮窗显示屏幕" : L"Overlay Monitor", rc_mon_lbl, 13.0f, false, gdip(kTextSecondary));
+            draw_text(g, fc, is_zh ? L"浮窗显示屏幕" : L"Overlay Monitor", rc_mon_lbl, 13.0f, false, gdip(kTextSecondary));
             for (size_t i = 0; i < monitors.size() && i < rc_mon_btns.size(); ++i) {
                 const auto& m = monitors[i];
                 const RECT& r = rc_mon_btns[i];
@@ -864,11 +664,7 @@ struct SettingsDialogState {
                 const int mid = 100 + static_cast<int>(i);
                 const bool hov = (hover_id == mid);
                 const bool prs = (pressed_id == mid && hov);
-                const int mw = static_cast<int>(m.rc_monitor.right - m.rc_monitor.left);
-                const int mh = static_cast<int>(m.rc_monitor.bottom - m.rc_monitor.top);
-                std::wstring label = (is_zh ? L"屏幕 " : L"Monitor ") + std::to_wstring(i + 1) +
-                                     L" · " + std::to_wstring(mw) + L"×" + std::to_wstring(mh);
-                draw_segmented_button(g, r, label, active, hov, prs, 11.5f);
+                draw_segmented_button(g, fc, r, monitor_labels[i], active, hov, prs, 11.5f);
             }
 
             g.DrawLine(&card_div, static_cast<int>(rc_card.left) + 16, div2_y, static_cast<int>(rc_card.right) - 16, div2_y);
@@ -876,142 +672,21 @@ struct SettingsDialogState {
             // Row 3: Autostart
             draw_checkbox(g, rc_auto_box, cfg.autostart_enabled, hover_id == 3);
             RECT r_auto_txt{rc_auto_box.right + 8, rc_auto_row.top, rc_auto_row.right, rc_auto_row.bottom};
-            draw_text(g, I18n::w("autostart"), r_auto_txt, 13.0f, false, gdip(kTextSecondary));
+            draw_text(g, fc, I18n::w("autostart"), r_auto_txt, 13.0f, false, gdip(kTextSecondary));
 
             // Footer divider
             g.DrawLine(&card_div, kMarginX, footer_div_y, kW - kMarginX, footer_div_y);
 
             // Footer: version left, primary white Close button right
-            const std::wstring ver_txt = L"v" + I18n::utf8_to_wide(MERCYKPS_VERSION_STR);
-            draw_text(g, ver_txt, rc_ver, 11.0f, false, gdip(kTextSubtle));
-            draw_primary_button(g, rc_btn_close, I18n::w("close"), 8.0f,
+            draw_text(g, fc, version_text, rc_ver, 11.0f, false, gdip(kTextSubtle));
+            draw_primary_button(g, fc, rc_btn_close, I18n::w("close"), 8.0f,
                                 hover_id == 4, pressed_id == 4 && hover_id == 4, 12.5f);
         }
 
         BitBlt(hdc, 0, 0, kW, height, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
         EndPaint(hwnd, &ps);
     }
 };
-
-LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    auto* st = reinterpret_cast<SettingsDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (msg == WM_NCCREATE) {
-        auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
-        return TRUE;
-    }
-    if (!st) return DefWindowProcW(hwnd, msg, wParam, lParam);
-
-    switch (msg) {
-        case WM_ERASEBKGND:
-            return 1;
-        case WM_PAINT:
-            st->paint(hwnd);
-            return 0;
-        case WM_KEYDOWN:
-            if (wParam == VK_ESCAPE) {
-                st->done = true;
-                return 0;
-            }
-            return 0;
-        case WM_MOUSEMOVE: {
-            if (!st->tracking_mouse) {
-                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
-                TrackMouseEvent(&tme);
-                st->tracking_mouse = true;
-            }
-            int id = st->hit_test(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            if (id != st->hover_id) {
-                st->hover_id = id;
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            return 0;
-        }
-        case WM_MOUSELEAVE:
-            st->tracking_mouse = false;
-            st->hover_id = -1;
-            st->pressed_id = -1;
-            st->close_pressed = false;
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        case WM_LBUTTONDOWN: {
-            int x = GET_X_LPARAM(lParam);
-            int y = GET_Y_LPARAM(lParam);
-            int id = st->hit_test(x, y);
-            st->pressed_id = id;
-            if (id == 0) {
-                st->close_pressed = true;
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (id >= 0) {
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (y < SettingsDialogState::kHeaderDragH) {
-                ReleaseCapture();
-                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-                return 0;
-            }
-            return 0;
-        }
-        case WM_LBUTTONUP: {
-            int x = GET_X_LPARAM(lParam);
-            int y = GET_Y_LPARAM(lParam);
-            int id = st->hit_test(x, y);
-            int prev_pressed = st->pressed_id;
-            st->pressed_id = -1;
-            st->close_pressed = false;
-            if (id < 0 || id != prev_pressed) {
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (id == 0 || id == 4) {
-                st->done = true;
-            } else if (id == 1 || id == 2) {
-                std::string new_lang = (id == 1) ? "zh_CN" : "en_US";
-                if (st->cfg.language != new_lang) {
-                    st->cfg.language = new_lang;
-                    I18n::set_language(new_lang);
-                    save_app_config_state(st->base_dir, st->cfg);
-                    st->changed = true;
-                    if (st->on_changed) st->on_changed();
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            } else if (id == 3) {
-                bool next = !st->cfg.autostart_enabled;
-                if (write_autostart_registry(next)) {
-                    st->cfg.autostart_enabled = next;
-                    save_app_config_state(st->base_dir, st->cfg);
-                    st->changed = true;
-                    if (st->on_changed) st->on_changed();
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            } else if (id >= 100 && static_cast<size_t>(id - 100) < st->monitors.size()) {
-                const auto& m = st->monitors[static_cast<size_t>(id - 100)];
-                st->cfg.display.x = m.rc_work.left + 80;
-                st->cfg.display.y = m.rc_work.top + 80;
-                save_app_config_state(st->base_dir, st->cfg);
-                st->changed = true;
-                if (st->on_changed) st->on_changed();
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            return 0;
-        }
-        case WM_CLOSE:
-            st->done = true;
-            return 0;
-        case WM_DESTROY:
-            st->done = true;
-            return 0;
-        default:
-            break;
-    }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
-}
 
 // ============================================================================
 // 3. Profile Dialog
@@ -1020,6 +695,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 struct ProfileEntry {
     std::wstring filename;
     std::wstring stem;
+    std::wstring active_label;
     std::filesystem::path full_path;
 };
 
@@ -1034,6 +710,7 @@ std::vector<ProfileEntry> scan_profiles(const std::filesystem::path& base_dir) {
             ProfileEntry p;
             p.filename = entry.path().filename().wstring();
             p.stem = entry.path().stem().wstring();
+            p.active_label = L"\x25CF  " + p.stem;
             p.full_path = entry.path();
             out.push_back(std::move(p));
         }
@@ -1071,7 +748,7 @@ std::wstring create_new_profile_file(const std::filesystem::path& base_dir) {
     return target.filename().wstring();
 }
 
-struct ProfileDialogState {
+struct ProfileDialogState final : public FramelessDialogBase {
     static constexpr int kW = 420;
     static constexpr int kH = 520;
     static constexpr int kMarginX = 20;
@@ -1087,14 +764,113 @@ struct ProfileDialogState {
     AppConfig& cfg;
 
     std::vector<ProfileEntry> profiles;
+    std::wstring active_filename_;
     int selected_idx = 0;
     int scroll_y = 0;
-    int hover_id = -1;  // 0=close, 1=apply, 2=new, 3=import, 4=export, 5=delete, 6=close_btn, 1000+i=row i
-    int pressed_id = -1;
-    bool close_pressed = false;
-    bool tracking_mouse = false;
+    // hover_id: 0=close, 1=apply, 2=new, 3=import, 4=export, 5=delete, 6=close_btn, 1000+i=row i
     bool changed = false;
-    bool done = false;
+
+    int header_drag_height() const override { return kHeaderDragH; }
+    bool on_key_down(HWND, UINT msg, WPARAM wParam, LPARAM) override {
+        if (msg == WM_KEYDOWN && wParam == VK_ESCAPE) {
+            done = true;
+            return true;
+        }
+        if (msg == WM_KEYDOWN && wParam == VK_RETURN) {
+            apply_selected();
+            return true;
+        }
+        return false;
+    }
+    void on_mouse_wheel(HWND hwnd, int delta) override {
+        scroll_y -= (delta / WHEEL_DELTA) * kRowStride;
+        clamp_scroll();
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    void on_double_click(HWND, int id) override {
+        if (id >= 1000) {
+            selected_idx = id - 1000;
+            apply_selected();
+        }
+    }
+    bool on_press(HWND, int id) override {
+        if (id >= 1000) {
+            selected_idx = id - 1000;
+            return true;
+        }
+        return false;
+    }
+    void on_click(HWND hwnd, int id) override {
+        if (id == 0 || id == 6) {
+            done = true;
+        } else if (id == 1) {
+            apply_selected();
+        } else if (id == 2) {
+            std::wstring created = create_new_profile_file(base_dir);
+            refresh_profiles(created);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (id == 3) {
+            wchar_t file_buf[MAX_PATH] = {};
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = L"JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+            ofn.lpstrFile = file_buf;
+            ofn.nMaxFile = MAX_PATH;
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&ofn)) {
+                std::filesystem::path src(file_buf);
+                const auto settings_dir = base_dir / L"settings";
+                std::error_code ec;
+                std::filesystem::create_directories(settings_dir, ec);
+                std::filesystem::path dst = settings_dir / src.filename();
+                int suffix = 1;
+                while (std::filesystem::exists(dst)) {
+                    dst = settings_dir / (src.stem().wstring() + L"_" + std::to_wstring(suffix++) + L".json");
+                }
+                if (std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec)) {
+                    refresh_profiles(dst.filename().wstring());
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
+        } else if (id == 4) {
+            if (selected_idx >= 0 && static_cast<size_t>(selected_idx) < profiles.size()) {
+                const auto& src = profiles[static_cast<size_t>(selected_idx)];
+                wchar_t file_buf[MAX_PATH] = {};
+                wcsncpy_s(file_buf, src.filename.c_str(), _TRUNCATE);
+                OPENFILENAMEW ofn{};
+                ofn.lStructSize = sizeof(ofn);
+                ofn.hwndOwner = hwnd;
+                ofn.lpstrFilter = L"JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+                ofn.lpstrDefExt = L"json";
+                ofn.lpstrFile = file_buf;
+                ofn.nMaxFile = MAX_PATH;
+                ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+                if (GetSaveFileNameW(&ofn)) {
+                    std::error_code ec;
+                    std::filesystem::copy_file(src.full_path, std::filesystem::path(file_buf),
+                                               std::filesystem::copy_options::overwrite_existing, ec);
+                }
+            }
+        } else if (id == 5) {
+            if (profiles.size() > 1 && selected_idx >= 0 &&
+                static_cast<size_t>(selected_idx) < profiles.size()) {
+                const auto target = profiles[static_cast<size_t>(selected_idx)];
+                const bool was_active = (target.filename == active_filename_);
+                std::error_code ec;
+                std::filesystem::remove(target.full_path, ec);
+                refresh_profiles();
+                if (was_active && !profiles.empty()) {
+                    cfg.last_profile = "settings/" + I18n::wide_to_utf8(profiles[0].filename);
+                    save_app_config_state(base_dir, cfg);
+                    cfg = load_app_config(base_dir);
+                    update_active_filename();
+                    changed = true;
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
+    }
 
     RECT rc_title{};
     RECT rc_close{};
@@ -1135,11 +911,12 @@ struct ProfileDialogState {
         rc_btn_export = {rc_btn_import.right + gap, footer_y, rc_btn_import.right + gap + io_w, footer_y + footer_h};
         rc_btn_close = {kW - kMarginX - 90, footer_y, kW - kMarginX, footer_y + footer_h};
 
-        refresh_profiles(std::filesystem::path(I18n::utf8_to_wide(cfg.last_profile)).filename().wstring());
+        update_active_filename();
+        refresh_profiles(active_filename_);
     }
 
-    std::wstring active_filename() const {
-        return std::filesystem::path(I18n::utf8_to_wide(cfg.last_profile)).filename().wstring();
+    void update_active_filename() {
+        active_filename_ = std::filesystem::path(I18n::utf8_to_wide(cfg.last_profile)).filename().wstring();
     }
 
     void refresh_profiles(const std::wstring& select_name = L"") {
@@ -1172,6 +949,7 @@ struct ProfileDialogState {
         cfg.last_profile = "settings/" + I18n::wide_to_utf8(p.filename);
         save_app_config_state(base_dir, cfg);
         cfg = load_app_config(base_dir);
+        update_active_filename();
         changed = true;
         done = true;
     }
@@ -1200,9 +978,12 @@ struct ProfileDialogState {
     void paint(HWND hwnd) {
         PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, kW, kH);
-        HGDIOBJ old = SelectObject(mem, bmp);
+        HDC mem = ensure_backbuffer(hdc, kW, kH);
+        if (!mem) {
+            EndPaint(hwnd, &ps);
+            return;
+        }
+        FontCache* fc = font_cache_.get();
 
         {
             Gdiplus::Graphics g(mem);
@@ -1213,14 +994,13 @@ struct ProfileDialogState {
             g.FillRectangle(&bg, 0, 0, kW, kH);
 
             // Header (no divider line)
-            draw_text(g, I18n::w("profiles"), rc_title, 15.0f, true, gdip(kTextPrimary));
+            draw_text(g, fc, I18n::w("profiles"), rc_title, 15.0f, true, gdip(kTextPrimary));
             draw_close_button(g, rc_close, hover_id == 0, close_pressed);
 
             // List container (#09090B bg, 1px #1E1E22 border, 10px radius, 6px padding)
             fill_round_rect(g, rc_list, 10.0f, gdip(kBgBase));
             stroke_round_rect(g, rc_list, 10.0f, gdip(kBorderSubtle));
 
-            const std::wstring active_fn = active_filename();
             g.SetClip(Gdiplus::Rect(static_cast<int>(rc_list.left) + 2,
                                     static_cast<int>(rc_list.top) + 2,
                                     static_cast<int>(rc_list.right - rc_list.left) - 4,
@@ -1232,7 +1012,7 @@ struct ProfileDialogState {
                 RECT row_rc{rc_list.left + kListPad, ry, rc_list.right - kListPad, ry + kItemH};
                 const bool is_sel = (static_cast<int>(i) == selected_idx);
                 const bool is_hov = (hover_id == 1000 + static_cast<int>(i));
-                const bool is_active = (profiles[i].filename == active_fn);
+                const bool is_active = (profiles[i].filename == active_filename_);
 
                 COLORREF item_bg = kBgSurface;
                 COLORREF item_bd = kBorderSubtle;
@@ -1250,19 +1030,20 @@ struct ProfileDialogState {
                 stroke_round_rect(g, row_rc, 8.0f, gdip(item_bd));
 
                 RECT txt_rc{row_rc.left + 12, row_rc.top, row_rc.right - 12, row_rc.bottom};
-                const std::wstring display = is_active ? (L"\x25CF  " + profiles[i].stem) : profiles[i].stem;
-                draw_text(g, display, txt_rc, 13.0f, is_active, gdip(item_fg));
+                const std::wstring_view display = is_active ? std::wstring_view(profiles[i].active_label)
+                                                            : std::wstring_view(profiles[i].stem);
+                draw_text(g, fc, display, txt_rc, 13.0f, is_active, gdip(item_fg));
             }
             g.ResetClip();
 
             // Action toolbar: New / Apply / Delete (8.0f radius)
             const bool has_sel = (selected_idx >= 0 && static_cast<size_t>(selected_idx) < profiles.size());
             const bool can_del = has_sel && profiles.size() > 1;
-            draw_secondary_button(g, rc_btn_new, I18n::w("create_new"), 8.0f,
+            draw_secondary_button(g, fc, rc_btn_new, I18n::w("create_new"), 8.0f,
                                   hover_id == 2, pressed_id == 2 && hover_id == 2, false, 12.5f);
-            draw_secondary_button(g, rc_btn_apply, I18n::w("apply"), 8.0f,
+            draw_secondary_button(g, fc, rc_btn_apply, I18n::w("apply"), 8.0f,
                                   hover_id == 1, pressed_id == 1 && hover_id == 1, !has_sel, 12.5f);
-            draw_danger_button(g, rc_btn_delete, I18n::w("delete"), 8.0f,
+            draw_danger_button(g, fc, rc_btn_delete, I18n::w("delete"), 8.0f,
                                hover_id == 5, pressed_id == 5 && hover_id == 5, !can_del, 12.5f);
 
             // Footer divider
@@ -1270,233 +1051,27 @@ struct ProfileDialogState {
             g.DrawLine(&footer_div, kMarginX, footer_div_y, kW - kMarginX, footer_div_y);
 
             // Single-row footer: Import + Export (6.0f radius) left, primary white Close (8.0f radius) right
-            draw_secondary_button(g, rc_btn_import, I18n::w("import_profile"), 6.0f,
+            draw_secondary_button(g, fc, rc_btn_import, I18n::w("import_profile"), 6.0f,
                                   hover_id == 3, pressed_id == 3 && hover_id == 3, false, 12.0f);
-            draw_secondary_button(g, rc_btn_export, I18n::w("export_profile"), 6.0f,
+            draw_secondary_button(g, fc, rc_btn_export, I18n::w("export_profile"), 6.0f,
                                   hover_id == 4, pressed_id == 4 && hover_id == 4, !has_sel, 12.0f);
-            draw_primary_button(g, rc_btn_close, I18n::w("close"), 8.0f,
+            draw_primary_button(g, fc, rc_btn_close, I18n::w("close"), 8.0f,
                                 hover_id == 6, pressed_id == 6 && hover_id == 6, 12.5f);
         }
 
         BitBlt(hdc, 0, 0, kW, kH, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
         EndPaint(hwnd, &ps);
     }
 };
 
-LRESULT CALLBACK profile_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    auto* st = reinterpret_cast<ProfileDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (msg == WM_NCCREATE) {
-        auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
-        return TRUE;
-    }
-    if (!st) return DefWindowProcW(hwnd, msg, wParam, lParam);
-
-    switch (msg) {
-        case WM_ERASEBKGND:
-            return 1;
-        case WM_PAINT:
-            st->paint(hwnd);
-            return 0;
-        case WM_KEYDOWN:
-            if (wParam == VK_ESCAPE) {
-                st->done = true;
-                return 0;
-            }
-            if (wParam == VK_RETURN) {
-                st->apply_selected();
-                return 0;
-            }
-            return 0;
-        case WM_MOUSEWHEEL: {
-            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-            st->scroll_y -= (delta / WHEEL_DELTA) * ProfileDialogState::kRowStride;
-            st->clamp_scroll();
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        case WM_MOUSEMOVE: {
-            if (!st->tracking_mouse) {
-                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
-                TrackMouseEvent(&tme);
-                st->tracking_mouse = true;
-            }
-            int id = st->hit_test(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            if (id != st->hover_id) {
-                st->hover_id = id;
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            return 0;
-        }
-        case WM_MOUSELEAVE:
-            st->tracking_mouse = false;
-            st->hover_id = -1;
-            st->pressed_id = -1;
-            st->close_pressed = false;
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        case WM_LBUTTONDBLCLK: {
-            int id = st->hit_test(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            if (id >= 1000) {
-                st->selected_idx = id - 1000;
-                st->apply_selected();
-            }
-            return 0;
-        }
-        case WM_LBUTTONDOWN: {
-            int x = GET_X_LPARAM(lParam);
-            int y = GET_Y_LPARAM(lParam);
-            int id = st->hit_test(x, y);
-            st->pressed_id = id;
-            if (id == 0) {
-                st->close_pressed = true;
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (id >= 1000) {
-                st->selected_idx = id - 1000;
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (id >= 0) {
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (y < ProfileDialogState::kHeaderDragH) {
-                ReleaseCapture();
-                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-                return 0;
-            }
-            return 0;
-        }
-        case WM_LBUTTONUP: {
-            int x = GET_X_LPARAM(lParam);
-            int y = GET_Y_LPARAM(lParam);
-            int id = st->hit_test(x, y);
-            int prev_pressed = st->pressed_id;
-            st->pressed_id = -1;
-            st->close_pressed = false;
-            if (id < 0 || id != prev_pressed) {
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (id == 0 || id == 6) {
-                st->done = true;
-            } else if (id == 1) {
-                st->apply_selected();
-            } else if (id == 2) {
-                std::wstring created = create_new_profile_file(st->base_dir);
-                st->refresh_profiles(created);
-                InvalidateRect(hwnd, nullptr, FALSE);
-            } else if (id == 3) {
-                wchar_t file_buf[MAX_PATH] = {};
-                OPENFILENAMEW ofn{};
-                ofn.lStructSize = sizeof(ofn);
-                ofn.hwndOwner = hwnd;
-                ofn.lpstrFilter = L"JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0";
-                ofn.lpstrFile = file_buf;
-                ofn.nMaxFile = MAX_PATH;
-                ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-                if (GetOpenFileNameW(&ofn)) {
-                    std::filesystem::path src(file_buf);
-                    const auto settings_dir = st->base_dir / L"settings";
-                    std::error_code ec;
-                    std::filesystem::create_directories(settings_dir, ec);
-                    std::filesystem::path dst = settings_dir / src.filename();
-                    int suffix = 1;
-                    while (std::filesystem::exists(dst)) {
-                        dst = settings_dir / (src.stem().wstring() + L"_" + std::to_wstring(suffix++) + L".json");
-                    }
-                    if (std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec)) {
-                        st->refresh_profiles(dst.filename().wstring());
-                        InvalidateRect(hwnd, nullptr, FALSE);
-                    }
-                }
-            } else if (id == 4) {
-                if (st->selected_idx >= 0 && static_cast<size_t>(st->selected_idx) < st->profiles.size()) {
-                    const auto& src = st->profiles[static_cast<size_t>(st->selected_idx)];
-                    wchar_t file_buf[MAX_PATH] = {};
-                    wcsncpy_s(file_buf, src.filename.c_str(), _TRUNCATE);
-                    OPENFILENAMEW ofn{};
-                    ofn.lStructSize = sizeof(ofn);
-                    ofn.hwndOwner = hwnd;
-                    ofn.lpstrFilter = L"JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0";
-                    ofn.lpstrDefExt = L"json";
-                    ofn.lpstrFile = file_buf;
-                    ofn.nMaxFile = MAX_PATH;
-                    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
-                    if (GetSaveFileNameW(&ofn)) {
-                        std::error_code ec;
-                        std::filesystem::copy_file(src.full_path, std::filesystem::path(file_buf),
-                                                   std::filesystem::copy_options::overwrite_existing, ec);
-                    }
-                }
-            } else if (id == 5) {
-                if (st->profiles.size() > 1 && st->selected_idx >= 0 &&
-                    static_cast<size_t>(st->selected_idx) < st->profiles.size()) {
-                    const auto target = st->profiles[static_cast<size_t>(st->selected_idx)];
-                    const bool was_active = (target.filename == st->active_filename());
-                    std::error_code ec;
-                    std::filesystem::remove(target.full_path, ec);
-                    st->refresh_profiles();
-                    if (was_active && !st->profiles.empty()) {
-                        st->cfg.last_profile = "settings/" + I18n::wide_to_utf8(st->profiles[0].filename);
-                        save_app_config_state(st->base_dir, st->cfg);
-                        st->cfg = load_app_config(st->base_dir);
-                        st->changed = true;
-                    }
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            }
-            return 0;
-        }
-        case WM_CLOSE:
-            st->done = true;
-            return 0;
-        case WM_DESTROY:
-            st->done = true;
-            return 0;
-        default:
-            break;
-    }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
-}
-
-void ensure_dialog_class(const wchar_t* cls_name, WNDPROC proc, bool dbl_clicks = false) {
-    HINSTANCE hInst = GetModuleHandleW(nullptr);
-    WNDCLASSEXW wc{};
-    if (GetClassInfoExW(hInst, cls_name, &wc)) return;
-    wc.cbSize = sizeof(wc);
-    wc.style = dbl_clicks ? CS_DBLCLKS : 0;
-    wc.lpfnWndProc = proc;
-    wc.hInstance = hInst;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = cls_name;
-    RegisterClassExW(&wc);
-}
-
 }  // namespace
 
 AddKeyResult show_add_key_dialog(HWND parent) {
-    GdipScope gdip_scope;
-    constexpr const wchar_t* kCls = L"MercyKPS_AddKeyDialog";
-    ensure_dialog_class(kCls, add_key_wnd_proc);
-
     AddKeyDialogState state;
-    POINT pt = center_on_parent(parent, AddKeyDialogState::kW, AddKeyDialogState::kH);
-    HWND hwnd = CreateWindowExW(
-        0,
-        kCls, L"",
-        WS_POPUP | WS_CLIPCHILDREN,
-        pt.x, pt.y, AddKeyDialogState::kW, AddKeyDialogState::kH,
-        parent, nullptr, GetModuleHandleW(nullptr), &state);
-    if (!hwnd) return {};
-
-    enable_dwm_rounded_corners(hwnd);
-    run_modal_loop(hwnd, parent, state.done);
+    if (!state.show_modal(parent, L"MercyKPS_AddKeyDialog",
+                          AddKeyDialogState::kW, AddKeyDialogState::kH)) {
+        return {};
+    }
     return state.result;
 }
 
@@ -1504,44 +1079,22 @@ bool show_settings_dialog(HWND parent,
                           const std::filesystem::path& base_dir,
                           AppConfig& cfg,
                           std::function<void()> on_changed) {
-    GdipScope gdip_scope;
-    constexpr const wchar_t* kCls = L"MercyKPS_SettingsDialog";
-    ensure_dialog_class(kCls, settings_wnd_proc);
-
     SettingsDialogState state(base_dir, cfg, std::move(on_changed));
-    POINT pt = center_on_parent(parent, SettingsDialogState::kW, state.height);
-    HWND hwnd = CreateWindowExW(
-        0,
-        kCls, L"",
-        WS_POPUP | WS_CLIPCHILDREN,
-        pt.x, pt.y, SettingsDialogState::kW, state.height,
-        parent, nullptr, GetModuleHandleW(nullptr), &state);
-    if (!hwnd) return false;
-
-    enable_dwm_rounded_corners(hwnd);
-    run_modal_loop(hwnd, parent, state.done);
+    if (!state.show_modal(parent, L"MercyKPS_SettingsDialog",
+                          SettingsDialogState::kW, state.height)) {
+        return false;
+    }
     return state.changed;
 }
 
 bool show_profile_dialog(HWND parent,
                          const std::filesystem::path& base_dir,
                          AppConfig& cfg) {
-    GdipScope gdip_scope;
-    constexpr const wchar_t* kCls = L"MercyKPS_ProfileDialog";
-    ensure_dialog_class(kCls, profile_wnd_proc, true);
-
     ProfileDialogState state(base_dir, cfg);
-    POINT pt = center_on_parent(parent, ProfileDialogState::kW, ProfileDialogState::kH);
-    HWND hwnd = CreateWindowExW(
-        0,
-        kCls, L"",
-        WS_POPUP | WS_CLIPCHILDREN,
-        pt.x, pt.y, ProfileDialogState::kW, ProfileDialogState::kH,
-        parent, nullptr, GetModuleHandleW(nullptr), &state);
-    if (!hwnd) return false;
-
-    enable_dwm_rounded_corners(hwnd);
-    run_modal_loop(hwnd, parent, state.done);
+    if (!state.show_modal(parent, L"MercyKPS_ProfileDialog",
+                          ProfileDialogState::kW, ProfileDialogState::kH, true)) {
+        return false;
+    }
     return state.changed;
 }
 

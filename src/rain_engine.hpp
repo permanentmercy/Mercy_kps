@@ -3,6 +3,7 @@
 #include "app_config.hpp"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mercy {
@@ -25,8 +26,8 @@ struct RainBar {
 
 class RainEngine {
 public:
-    void on_key_press(const AppConfig& cfg, const std::string& key_code);
-    void on_key_release(const std::string& key_code);
+    void on_key_press(const AppConfig& cfg, std::string_view key_code);
+    void on_key_release(std::string_view key_code);
     bool tick(const RainConfig& rain_cfg, int canvas_height);
     void clear();
     bool has_bars() const { return !bars_.empty(); }

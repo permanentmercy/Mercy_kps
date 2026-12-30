@@ -1,13 +1,16 @@
 #pragma once
 
 #include <chrono>
-#include <deque>
+#include <cstddef>
+#include <vector>
 
 namespace mercy {
 
 class StatsEngine {
 public:
     using Clock = std::chrono::steady_clock;
+
+    StatsEngine();
 
     void record_press();
     void reset_peak();
@@ -19,7 +22,9 @@ public:
 private:
     void prune(Clock::time_point now);
 
-    std::deque<Clock::time_point> timestamps_;
+    std::vector<Clock::time_point> ring_;
+    size_t head_ = 0;
+    size_t count_ = 0;
     int peak_kps_ = 0;
 };
 

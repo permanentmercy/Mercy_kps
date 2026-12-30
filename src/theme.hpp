@@ -7,7 +7,7 @@
 
 namespace mercy::theme {
 
-// Monochrome OLED Dark Design Tokens (Single Source of Truth matching core/theme.py)
+// Monochrome OLED Dark Design Tokens (Single Source of Truth)
 inline constexpr COLORREF kBgBase = RGB(9, 9, 11);           // #09090B
 inline constexpr COLORREF kBgCanvas = RGB(12, 12, 15);       // #0C0C0F
 inline constexpr COLORREF kBgFloating = RGB(14, 14, 17);     // #0E0E11 (alpha 242)

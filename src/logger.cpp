@@ -4,13 +4,15 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <mutex>
+#include <string>
 
 namespace mercy {
 namespace {
 
-constexpr uintmax_t kMaxLogBytes = 2 * 1024 * 1024;
+constexpr size_t kMaxLogBytes = 2u * 1024u * 1024u;
 constexpr int kBackupCount = 5;
 constexpr int kRotateCooldownWrites = 100;
 
@@ -18,20 +20,20 @@ std::mutex g_log_mutex;
 std::filesystem::path g_log_file;
 std::ofstream g_log_stream;
 std::atomic<LogLevel> g_min_level{LogLevel::Info};
+size_t g_written_bytes = 0;
 int g_rotate_cooldown = 0;
 
 void rotate_if_needed() {
     if (g_log_file.empty()) return;
+    if (g_written_bytes < kMaxLogBytes) return;
     if (g_rotate_cooldown > 0) {
         --g_rotate_cooldown;
         return;
     }
 
-    std::error_code ec;
-    auto sz = std::filesystem::file_size(g_log_file, ec);
-    if (ec || sz < kMaxLogBytes) return;
-
+    g_log_stream.flush();
     g_log_stream.close();
+    std::error_code ec;
     bool rename_failed = false;
     for (int i = kBackupCount; i >= 1; --i) {
         auto dst = g_log_file;
@@ -53,6 +55,8 @@ void rotate_if_needed() {
     }
     if (rename_failed) {
         g_rotate_cooldown = kRotateCooldownWrites;
+    } else {
+        g_written_bytes = 0;
     }
     g_log_stream.open(g_log_file, std::ios::app | std::ios::binary);
 }
@@ -82,11 +86,16 @@ void init_logger(const std::filesystem::path& base_dir) {
     }
 
     g_rotate_cooldown = 0;
+    g_written_bytes = 0;
 
     auto log_dir = base_dir / "logs";
     std::error_code ec;
     std::filesystem::create_directories(log_dir, ec);
     g_log_file = log_dir / "mercy_kps.log";
+    auto existing_sz = std::filesystem::file_size(g_log_file, ec);
+    if (!ec) {
+        g_written_bytes = static_cast<size_t>(existing_sz);
+    }
     g_log_stream.open(g_log_file, std::ios::app | std::ios::binary);
 }
 
@@ -96,9 +105,10 @@ void shutdown_logger() {
         g_log_stream.flush();
         g_log_stream.close();
     }
+    g_written_bytes = 0;
 }
 
-void log_msg(LogLevel level, const char* module, const std::string& message) {
+void log_msg(LogLevel level, const char* module, std::string_view message) {
     if (static_cast<int>(level) < static_cast<int>(g_min_level.load(std::memory_order_relaxed))) return;
     std::lock_guard<std::mutex> lock(g_log_mutex);
     if (!g_log_stream.is_open()) return;
@@ -106,12 +116,48 @@ void log_msg(LogLevel level, const char* module, const std::string& message) {
     rotate_if_needed();
     SYSTEMTIME st{};
     GetLocalTime(&st);
-    char ts[32];
-    std::snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d.%03d",
-                  st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
     const char* mod = module ? module : "unknown";
-    g_log_stream << ts << " | " << level_str(level) << " | mercy_kps." << mod << " | " << message << "\n";
-    g_log_stream.flush();
+
+    char buf[512];
+    const int prefix_len = std::snprintf(
+        buf, sizeof(buf),
+        "%04d-%02d-%02d %02d:%02d:%02d.%03d | %s | mercy_kps.%s | ",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+        level_str(level), mod);
+
+    if (prefix_len > 0) {
+        const size_t p_len = static_cast<size_t>(prefix_len);
+        const size_t total_len = p_len + message.size() + 1;
+        if (total_len <= sizeof(buf)) {
+            if (!message.empty()) {
+                std::memcpy(buf + p_len, message.data(), message.size());
+            }
+            buf[p_len + message.size()] = '\n';
+            g_log_stream.write(buf, static_cast<std::streamsize>(total_len));
+            g_written_bytes += total_len;
+        } else {
+            std::string fallback;
+            fallback.reserve(total_len);
+            if (p_len < sizeof(buf)) {
+                fallback.append(buf, p_len);
+            } else {
+                std::string prefix_buf(p_len + 1, '\0');
+                std::snprintf(prefix_buf.data(), prefix_buf.size(),
+                              "%04d-%02d-%02d %02d:%02d:%02d.%03d | %s | mercy_kps.%s | ",
+                              st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                              st.wMilliseconds, level_str(level), mod);
+                fallback.append(prefix_buf.data(), p_len);
+            }
+            fallback.append(message.data(), message.size());
+            fallback.push_back('\n');
+            g_log_stream.write(fallback.data(), static_cast<std::streamsize>(fallback.size()));
+            g_written_bytes += fallback.size();
+        }
+    }
+
+    if (static_cast<int>(level) >= static_cast<int>(LogLevel::Warn)) {
+        g_log_stream.flush();
+    }
 }
 
 }  // namespace mercy

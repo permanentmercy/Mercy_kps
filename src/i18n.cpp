@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <string_view>
 #include <unordered_map>
 
 namespace mercy {
@@ -34,9 +35,10 @@ std::string I18n::wide_to_utf8(const std::wstring& w) {
     return out;
 }
 
-std::wstring I18n::w(const char* key) {
-    if (!key) return {};
-    static const std::unordered_map<std::string, std::pair<const wchar_t*, const wchar_t*>> kDict = {
+const std::wstring& I18n::w(const char* key) {
+    static const std::wstring kEmpty;
+    if (!key) return kEmpty;
+    static const std::unordered_map<std::string_view, std::pair<std::wstring, std::wstring>> kDict = {
         {"settings", {L"设置", L"Settings"}},
         {"enable_listener", {L"启用按键监听", L"Enable Listener"}},
         {"enable_rain", {L"启用键雨", L"Enable Key Rain"}},
@@ -106,9 +108,16 @@ std::wstring I18n::w(const char* key) {
         {"viz_led", {L"分段霓虹", L"Segmented LED"}},
         {"viz_mirror", {L"镜像对称", L"Mirror"}},
     };
-    auto it = kDict.find(key);
-    if (it == kDict.end()) return utf8_to_wide(key);
-    return is_zh() ? it->second.first : it->second.second;
+    auto it = kDict.find(std::string_view(key));
+    if (it != kDict.end()) {
+        return is_zh() ? it->second.first : it->second.second;
+    }
+    static std::unordered_map<std::string, std::wstring> fallback;
+    auto [fit, inserted] = fallback.try_emplace(std::string(key));
+    if (inserted) {
+        fit->second = utf8_to_wide(fit->first);
+    }
+    return fit->second;
 }
 
 }  // namespace mercy

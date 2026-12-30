@@ -6,7 +6,7 @@
 
 namespace mercy {
 
-void RainEngine::on_key_press(const AppConfig& cfg, const std::string& key_code) {
+void RainEngine::on_key_press(const AppConfig& cfg, std::string_view key_code) {
     if (!cfg.rain.enabled) return;
 
     const bool is_down = (cfg.rain.direction == "down");
@@ -44,7 +44,7 @@ void RainEngine::on_key_press(const AppConfig& cfg, const std::string& key_code)
     }
 }
 
-void RainEngine::on_key_release(const std::string& key_code) {
+void RainEngine::on_key_release(std::string_view key_code) {
     for (auto& bar : bars_) {
         if (bar.growing && key_code_matches(bar.key_code, key_code)) {
             bar.growing = false;
@@ -60,14 +60,20 @@ bool RainEngine::tick(const RainConfig& rain_cfg, int canvas_height) {
     const float grow_speed = std::max(0.0f, rain_cfg.grow_speed);
     const float fade_speed = std::max(0.0f, rain_cfg.fade_speed);
 
+    bool changed = false;
     size_t write_idx = 0;
     for (size_t i = 0; i < bars_.size(); ++i) {
         auto& bar = bars_[i];
         bool keep = true;
         if (bar.growing) {
-            bar.height = std::min(max_h, bar.height + grow_speed);
+            const float next_h = std::min(max_h, bar.height + grow_speed);
+            if (next_h != bar.height) {
+                bar.height = next_h;
+                changed = true;
+            }
         } else {
             bool offscreen = false;
+            const float prev_y = bar.anchor_y;
             if (bar.down) {
                 bar.anchor_y += speed_up;
                 offscreen = bar.anchor_y > static_cast<float>(canvas_height);
@@ -75,13 +81,21 @@ bool RainEngine::tick(const RainConfig& rain_cfg, int canvas_height) {
                 bar.anchor_y -= speed_up;
                 offscreen = bar.anchor_y < 0.0f;
             }
+            if (bar.anchor_y != prev_y) {
+                changed = true;
+            }
+            const float prev_opacity = bar.opacity;
             if (rain_cfg.fade_enabled) {
                 bar.opacity = std::max(0.0f, bar.opacity - fade_speed);
             } else {
                 bar.opacity = 1.0f;
             }
+            if (bar.opacity != prev_opacity) {
+                changed = true;
+            }
             if ((rain_cfg.fade_enabled && bar.opacity <= 0.0f) || offscreen) {
                 keep = false;
+                changed = true;
             }
         }
         if (keep) {
@@ -92,8 +106,11 @@ bool RainEngine::tick(const RainConfig& rain_cfg, int canvas_height) {
         }
     }
 
-    bars_.resize(write_idx);
-    return true;
+    if (write_idx != bars_.size()) {
+        bars_.resize(write_idx);
+        changed = true;
+    }
+    return changed;
 }
 
 void RainEngine::clear() { bars_.clear(); }

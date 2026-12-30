@@ -8,9 +8,10 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
-#include <sstream>
+#include <string_view>
 #include <variant>
 
 namespace mercy {
@@ -18,7 +19,7 @@ namespace {
 
 // Minimal zero-dependency JSON value & recursive-descent parser for setting.json / settings/*.json
 struct JsonVal;
-using JsonObj = std::map<std::string, JsonVal>;
+using JsonObj = std::map<std::string, JsonVal, std::less<>>;
 using JsonArr = std::vector<JsonVal>;
 
 struct JsonVal {
@@ -33,7 +34,7 @@ struct JsonVal {
     const JsonObj* as_obj() const { return std::get_if<JsonObj>(&data); }
     const JsonArr* as_arr() const { return std::get_if<JsonArr>(&data); }
 
-    const JsonVal* get(const std::string& key) const {
+    const JsonVal* get(std::string_view key) const {
         if (auto* o = as_obj()) {
             auto it = o->find(key);
             if (it != o->end()) return &it->second;
@@ -41,9 +42,9 @@ struct JsonVal {
         return nullptr;
     }
 
-    std::string str(const std::string& fallback = "") const {
+    std::string str(std::string_view fallback = {}) const {
         if (auto* s = std::get_if<std::string>(&data)) return *s;
-        return fallback;
+        return std::string(fallback);
     }
 
     int integer(int fallback = 0) const {
@@ -330,31 +331,66 @@ ColorRGBA parse_rgba(const JsonVal* v, ColorRGBA def) {
     return c;
 }
 
-std::string json_escape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 4);
+void append_json_escaped(std::string& out, std::string_view s) {
     for (char c : s) {
         const unsigned char uc = static_cast<unsigned char>(c);
         switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
+            case '"':  out.append("\\\"", 2); break;
+            case '\\': out.append("\\\\", 2); break;
+            case '\b': out.append("\\b", 2); break;
+            case '\f': out.append("\\f", 2); break;
+            case '\n': out.append("\\n", 2); break;
+            case '\r': out.append("\\r", 2); break;
+            case '\t': out.append("\\t", 2); break;
             default:
                 if (uc < 0x20) {
                     char buf[7];
                     std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(uc));
-                    out += buf;
+                    out.append(buf, 6);
                 } else {
                     out.push_back(c);
                 }
                 break;
         }
     }
-    return out;
+}
+
+void append_int(std::string& out, int v) {
+    char buf[16];
+    auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), v);
+    if (ec == std::errc{}) {
+        out.append(buf, static_cast<size_t>(ptr - buf));
+    }
+}
+
+void append_float(std::string& out, float v) {
+    char buf[32];
+    auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), v);
+    if (ec == std::errc{}) {
+        out.append(buf, static_cast<size_t>(ptr - buf));
+    } else {
+        const int n = std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
+        if (n > 0) {
+            out.append(buf, static_cast<size_t>(n));
+        }
+    }
+}
+
+void append_bool(std::string& out, bool v) {
+    if (v) out.append("true", 4);
+    else out.append("false", 5);
+}
+
+void append_rgba(std::string& out, const ColorRGBA& c) {
+    out.push_back('[');
+    append_int(out, static_cast<int>(c.r));
+    out.append(", ", 2);
+    append_int(out, static_cast<int>(c.g));
+    out.append(", ", 2);
+    append_int(out, static_cast<int>(c.b));
+    out.append(", ", 2);
+    append_int(out, static_cast<int>(c.a));
+    out.push_back(']');
 }
 
 float safe_float(float v, float fallback) {
@@ -362,11 +398,17 @@ float safe_float(float v, float fallback) {
 }
 
 std::string read_text_file(const std::filesystem::path& path) {
-    std::ifstream ifs(path, std::ios::binary);
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) return {};
-    std::ostringstream oss;
-    oss << ifs.rdbuf();
-    return oss.str();
+    const std::streampos end_pos = ifs.tellg();
+    if (end_pos <= 0) return {};
+    const auto size = static_cast<size_t>(end_pos);
+    std::string out(size, '\0');
+    ifs.seekg(0, std::ios::beg);
+    if (!ifs.read(out.data(), static_cast<std::streamsize>(size))) {
+        out.resize(static_cast<size_t>(ifs.gcount()));
+    }
+    return out;
 }
 
 std::vector<KeyItem> build_default_keys() {
@@ -553,38 +595,54 @@ bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfi
     const auto setting_path = base_dir / "setting.json";
     std::ofstream ofs(setting_path, std::ios::binary | std::ios::trunc);
     if (!ofs) return false;
-    ofs << "{\n"
-        << "  \"version\": \"2.0\",\n"
-        << "  \"language\": \"" << json_escape(cfg.language) << "\",\n"
-        << "  \"enable_listener\": " << (cfg.enable_listener ? "true" : "false") << ",\n"
-        << "  \"autostart_enabled\": " << (cfg.autostart_enabled ? "true" : "false") << ",\n"
-        << "  \"display_window\": {\n"
-        << "    \"x\": " << cfg.display.x << ",\n"
-        << "    \"y\": " << cfg.display.y << ",\n"
-        << "    \"width\": " << cfg.display.width << ",\n"
-        << "    \"height\": " << cfg.display.height << ",\n"
-        << "    \"grid_visible\": " << (cfg.display.grid_visible ? "true" : "false") << ",\n"
-        << "    \"grid_size\": " << cfg.display.grid_size << ",\n"
-        << "    \"editor_key_size\": " << cfg.display.editor_key_size << ",\n"
-        << "    \"key_spacing\": " << cfg.display.key_spacing << ",\n"
-        << "    \"click_through\": " << (cfg.display.click_through ? "true" : "false") << ",\n"
-        << "    \"background_color\": ["
-        << static_cast<int>(cfg.display.background_color.r) << ", "
-        << static_cast<int>(cfg.display.background_color.g) << ", "
-        << static_cast<int>(cfg.display.background_color.b) << ", "
-        << static_cast<int>(cfg.display.background_color.a) << "]\n"
-        << "  },\n"
-        << "  \"rain\": {\n"
-        << "    \"enabled\": " << (cfg.rain.enabled ? "true" : "false") << ",\n"
-        << "    \"direction\": \"" << json_escape(cfg.rain.direction) << "\",\n"
-        << "    \"speed_up\": " << safe_float(cfg.rain.speed_up, 6.0f) << ",\n"
-        << "    \"grow_speed\": " << safe_float(cfg.rain.grow_speed, 6.0f) << ",\n"
-        << "    \"fade_speed\": " << safe_float(cfg.rain.fade_speed, 0.018f) << ",\n"
-        << "    \"fade_enabled\": " << (cfg.rain.fade_enabled ? "true" : "false") << ",\n"
-        << "    \"color_link\": " << (cfg.rain.color_link ? "true" : "false") << "\n"
-        << "  },\n"
-        << "  \"last_profile\": \"" << json_escape(cfg.last_profile) << "\"\n"
-        << "}\n";
+
+    std::string out;
+    out.reserve(1024);
+    out += "{\n  \"version\": \"2.0\",\n  \"language\": \"";
+    append_json_escaped(out, cfg.language);
+    out += "\",\n  \"enable_listener\": ";
+    append_bool(out, cfg.enable_listener);
+    out += ",\n  \"autostart_enabled\": ";
+    append_bool(out, cfg.autostart_enabled);
+    out += ",\n  \"display_window\": {\n    \"x\": ";
+    append_int(out, cfg.display.x);
+    out += ",\n    \"y\": ";
+    append_int(out, cfg.display.y);
+    out += ",\n    \"width\": ";
+    append_int(out, cfg.display.width);
+    out += ",\n    \"height\": ";
+    append_int(out, cfg.display.height);
+    out += ",\n    \"grid_visible\": ";
+    append_bool(out, cfg.display.grid_visible);
+    out += ",\n    \"grid_size\": ";
+    append_int(out, cfg.display.grid_size);
+    out += ",\n    \"editor_key_size\": ";
+    append_int(out, cfg.display.editor_key_size);
+    out += ",\n    \"key_spacing\": ";
+    append_int(out, cfg.display.key_spacing);
+    out += ",\n    \"click_through\": ";
+    append_bool(out, cfg.display.click_through);
+    out += ",\n    \"background_color\": ";
+    append_rgba(out, cfg.display.background_color);
+    out += "\n  },\n  \"rain\": {\n    \"enabled\": ";
+    append_bool(out, cfg.rain.enabled);
+    out += ",\n    \"direction\": \"";
+    append_json_escaped(out, cfg.rain.direction);
+    out += "\",\n    \"speed_up\": ";
+    append_float(out, safe_float(cfg.rain.speed_up, 6.0f));
+    out += ",\n    \"grow_speed\": ";
+    append_float(out, safe_float(cfg.rain.grow_speed, 6.0f));
+    out += ",\n    \"fade_speed\": ";
+    append_float(out, safe_float(cfg.rain.fade_speed, 0.018f));
+    out += ",\n    \"fade_enabled\": ";
+    append_bool(out, cfg.rain.fade_enabled);
+    out += ",\n    \"color_link\": ";
+    append_bool(out, cfg.rain.color_link);
+    out += "\n  },\n  \"last_profile\": \"";
+    append_json_escaped(out, cfg.last_profile);
+    out += "\"\n}\n";
+
+    ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
     return ofs.good();
 }
 
@@ -595,67 +653,100 @@ bool save_profile_counters(const std::filesystem::path& base_dir, const AppConfi
     std::ofstream ofs(profile_path, std::ios::binary | std::ios::trunc);
     if (!ofs) return false;
 
-    auto write_rgba = [&ofs](const ColorRGBA& c) {
-        ofs << "[" << static_cast<int>(c.r) << ", " << static_cast<int>(c.g) << ", "
-            << static_cast<int>(c.b) << ", " << static_cast<int>(c.a) << "]";
-    };
-
-    ofs << "{\n  \"version\": 2,\n  \"keys\": [\n";
+    std::string out;
+    out.reserve(64 + cfg.keys.size() * 768);
+    out += "{\n  \"version\": 2,\n  \"keys\": [\n";
     for (size_t i = 0; i < cfg.keys.size(); ++i) {
         const auto& k = cfg.keys[i];
-        ofs << "    {\n"
-            << "      \"id\": \"" << json_escape(k.id) << "\",\n"
-            << "      \"key_type\": \"" << json_escape(k.key_type) << "\",\n"
-            << "      \"key_code\": \"" << json_escape(k.key_code) << "\",\n"
-            << "      \"display_name\": \"" << json_escape(k.display_name) << "\",\n"
-            << "      \"nickname\": \"" << json_escape(k.nickname) << "\",\n"
-            << "      \"x\": " << k.x << ", \"y\": " << k.y << ",\n"
-            << "      \"display_width\": " << k.width << ", \"display_height\": " << k.height << ",\n"
-            << "      \"bg_color\": ";
-        write_rgba(k.bg_color);
-        ofs << ",\n";
+        out += "    {\n      \"id\": \"";
+        append_json_escaped(out, k.id);
+        out += "\",\n      \"key_type\": \"";
+        append_json_escaped(out, k.key_type);
+        out += "\",\n      \"key_code\": \"";
+        append_json_escaped(out, k.key_code);
+        out += "\",\n      \"display_name\": \"";
+        append_json_escaped(out, k.display_name);
+        out += "\",\n      \"nickname\": \"";
+        append_json_escaped(out, k.nickname);
+        out += "\",\n      \"x\": ";
+        append_int(out, k.x);
+        out += ", \"y\": ";
+        append_int(out, k.y);
+        out += ",\n      \"display_width\": ";
+        append_int(out, k.width);
+        out += ", \"display_height\": ";
+        append_int(out, k.height);
+        out += ",\n      \"bg_color\": ";
+        append_rgba(out, k.bg_color);
+        out += ",\n";
         if (k.has_pressed_bg) {
-            ofs << "      \"pressed_bg_color\": ";
-            write_rgba(k.pressed_bg_color);
-            ofs << ",\n";
+            out += "      \"pressed_bg_color\": ";
+            append_rgba(out, k.pressed_bg_color);
+            out += ",\n";
         }
-        ofs << "      \"border_color\": ";
-        write_rgba(k.border_color);
-        ofs << ",\n      \"text_color\": ";
-        write_rgba(k.text_color);
-        ofs << ",\n      \"rain_color\": ";
-        write_rgba(k.rain_color);
-        ofs << ",\n      \"border_width\": " << k.border_width
-            << ", \"corner_radius\": " << k.corner_radius
-            << ", \"font_size\": " << k.font_size
-            << ", \"font_bold\": " << (k.font_bold ? "true" : "false")
-            << ", \"press_scale\": " << safe_float(k.press_scale, 0.92f)
-            << ",\n      \"show_counter\": " << (k.show_counter ? "true" : "false")
-            << ", \"counter\": " << k.counter
-            << ", \"counter_size\": " << k.counter_size
-            << ", \"counter_offset_x\": " << k.counter_offset_x
-            << ", \"counter_offset_y\": " << k.counter_offset_y
-            << ", \"text_offset_y\": " << k.text_offset_y
-            << ",\n      \"rain_offset_y\": " << k.rain_offset_y
-            << ", \"rain_thickness\": " << k.rain_thickness
-            << ", \"key_layer\": " << k.key_layer
-            << ", \"rain_layer\": " << k.rain_layer
-            << ",\n      \"viz_source\": \"" << json_escape(k.viz_source) << "\""
-            << ", \"viz_style\": \"" << json_escape(k.viz_style) << "\""
-            << ", \"viz_bar_count\": " << k.viz_bar_count
-            << ", \"viz_max_height\": " << k.viz_max_height
-            << ", \"viz_bar_gap\": " << k.viz_bar_gap
-            << ", \"viz_smoothing\": " << k.viz_smoothing
-            << ",\n      \"viz_mirror\": " << (k.viz_mirror ? "true" : "false")
-            << ", \"viz_show_peaks\": " << (k.viz_show_peaks ? "true" : "false")
-            << ", \"viz_show_name\": " << (k.viz_show_name ? "true" : "false")
-            << ",\n      \"viz_color_start\": ";
-        write_rgba(k.viz_color_start);
-        ofs << ",\n      \"viz_color_end\": ";
-        write_rgba(k.viz_color_end);
-        ofs << "\n    }" << (i + 1 < cfg.keys.size() ? "," : "") << "\n";
+        out += "      \"border_color\": ";
+        append_rgba(out, k.border_color);
+        out += ",\n      \"text_color\": ";
+        append_rgba(out, k.text_color);
+        out += ",\n      \"rain_color\": ";
+        append_rgba(out, k.rain_color);
+        out += ",\n      \"border_width\": ";
+        append_int(out, k.border_width);
+        out += ", \"corner_radius\": ";
+        append_int(out, k.corner_radius);
+        out += ", \"font_size\": ";
+        append_int(out, k.font_size);
+        out += ", \"font_bold\": ";
+        append_bool(out, k.font_bold);
+        out += ", \"press_scale\": ";
+        append_float(out, safe_float(k.press_scale, 0.92f));
+        out += ",\n      \"show_counter\": ";
+        append_bool(out, k.show_counter);
+        out += ", \"counter\": ";
+        append_int(out, k.counter);
+        out += ", \"counter_size\": ";
+        append_int(out, k.counter_size);
+        out += ", \"counter_offset_x\": ";
+        append_int(out, k.counter_offset_x);
+        out += ", \"counter_offset_y\": ";
+        append_int(out, k.counter_offset_y);
+        out += ", \"text_offset_y\": ";
+        append_int(out, k.text_offset_y);
+        out += ",\n      \"rain_offset_y\": ";
+        append_int(out, k.rain_offset_y);
+        out += ", \"rain_thickness\": ";
+        append_int(out, k.rain_thickness);
+        out += ", \"key_layer\": ";
+        append_int(out, k.key_layer);
+        out += ", \"rain_layer\": ";
+        append_int(out, k.rain_layer);
+        out += ",\n      \"viz_source\": \"";
+        append_json_escaped(out, k.viz_source);
+        out += "\", \"viz_style\": \"";
+        append_json_escaped(out, k.viz_style);
+        out += "\", \"viz_bar_count\": ";
+        append_int(out, k.viz_bar_count);
+        out += ", \"viz_max_height\": ";
+        append_int(out, k.viz_max_height);
+        out += ", \"viz_bar_gap\": ";
+        append_int(out, k.viz_bar_gap);
+        out += ", \"viz_smoothing\": ";
+        append_int(out, k.viz_smoothing);
+        out += ",\n      \"viz_mirror\": ";
+        append_bool(out, k.viz_mirror);
+        out += ", \"viz_show_peaks\": ";
+        append_bool(out, k.viz_show_peaks);
+        out += ", \"viz_show_name\": ";
+        append_bool(out, k.viz_show_name);
+        out += ",\n      \"viz_color_start\": ";
+        append_rgba(out, k.viz_color_start);
+        out += ",\n      \"viz_color_end\": ";
+        append_rgba(out, k.viz_color_end);
+        out += (i + 1 < cfg.keys.size()) ? "\n    },\n" : "\n    }\n";
     }
-    ofs << "  ]\n}\n";
+    out += "  ]\n}\n";
+
+    ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
     return ofs.good();
 }
 

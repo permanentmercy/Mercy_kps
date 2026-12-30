@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace {
 
@@ -82,12 +83,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
 
     auto start_or_stop_hook = [&]() {
         if (cfg.enable_listener) {
-            hook.start([&](const std::string& code, bool pressed) {
+            hook.start([&](std::string_view code, bool pressed) {
                 overlay.on_input(code, pressed);
             });
         } else {
             hook.stop();
         }
+    };
+
+    auto open_editor = [&]() {
+        if (!editor.hwnd() && !editor.create(hInstance)) {
+            mercy::log_error("app", "Failed to create editor window");
+            return;
+        }
+        editor.show_and_focus();
     };
 
     auto on_tray_cmd = [&](UINT cmd_id) {
@@ -97,7 +106,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
         }
         switch (cmd_id) {
             case mercy::kCmdOpenEditor:
-                editor.show_and_focus();
+                open_editor();
                 break;
             case mercy::kCmdToggleVisible:
                 overlay.show_overlay(!overlay.is_visible());
@@ -148,16 +157,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
         return 1;
     }
 
-    if (!editor.create(hInstance)) {
-        mercy::log_error("app", "Failed to create editor window");
-    }
-
     tray.create(overlay.hwnd(), hInstance, mercy::OverlayWindow::WM_TRAYICON);
     start_or_stop_hook();
 
     const bool silent = (lpCmdLine && wcsstr(lpCmdLine, L"--silent") != nullptr);
     if (!silent) {
-        editor.show_and_focus();
+        open_editor();
     }
 
     MSG msg{};

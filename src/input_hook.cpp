@@ -5,7 +5,7 @@
 namespace mercy {
 namespace {
 
-constexpr const char* kMouseButtonNames[5] = {
+constexpr std::array<std::string_view, 5> kMouseButtonNames = {
     "mouse_left",
     "mouse_right",
     "mouse_middle",
@@ -13,8 +13,8 @@ constexpr const char* kMouseButtonNames[5] = {
     "mouse_x2",
 };
 
-constexpr std::array<const char*, 256> build_vk_table() {
-    std::array<const char*, 256> t{};
+constexpr std::array<std::string_view, 256> build_vk_table() {
+    std::array<std::string_view, 256> t{};
 
     t['A'] = "a"; t['B'] = "b"; t['C'] = "c"; t['D'] = "d"; t['E'] = "e";
     t['F'] = "f"; t['G'] = "g"; t['H'] = "h"; t['I'] = "i"; t['J'] = "j";
@@ -96,7 +96,7 @@ constexpr auto kVkTable = build_vk_table();
 
 InputHook* InputHook::instance_ = nullptr;
 
-bool key_code_matches(const std::string& configured, const std::string& pressed) {
+bool key_code_matches(std::string_view configured, std::string_view pressed) {
     if (configured.empty() || pressed.empty()) return false;
     if (configured == pressed) return true;
     if (configured == "ctrl") return pressed == "ctrl_l" || pressed == "ctrl_r";
@@ -154,7 +154,8 @@ void InputHook::reset_pressed() {
     if (vks.any()) {
         for (size_t vk = 0; vk < vks.size(); ++vk) {
             if (vks.test(vk)) {
-                if (const char* code = vk_to_key_code(static_cast<DWORD>(vk), 0)) {
+                const std::string_view code = vk_to_key_code(static_cast<DWORD>(vk), 0);
+                if (!code.empty()) {
                     callback_(code, false);
                 }
             }
@@ -171,8 +172,8 @@ void InputHook::reset_pressed() {
 
 void InputHook::handle_vk_event(DWORD vk, DWORD flags, bool pressed) {
     if (vk >= 256 || !callback_) return;
-    const char* code = vk_to_key_code(vk, flags);
-    if (!code) return;
+    const std::string_view code = vk_to_key_code(vk, flags);
+    if (code.empty()) return;
     const size_t idx = static_cast<size_t>(vk);
     if (pressed) {
         if (pressed_vks_.test(idx)) return;
@@ -199,9 +200,9 @@ void InputHook::handle_mouse_event(uint8_t button_idx, bool pressed) {
     }
 }
 
-const char* InputHook::vk_to_key_code(DWORD vk, DWORD flags) {
+std::string_view InputHook::vk_to_key_code(DWORD vk, DWORD flags) {
     (void)flags;
-    if (vk >= kVkTable.size()) return nullptr;
+    if (vk >= kVkTable.size()) return {};
     return kVkTable[static_cast<size_t>(vk)];
 }
 
@@ -218,8 +219,10 @@ LRESULT CALLBACK InputHook::kb_proc(int nCode, WPARAM wParam, LPARAM lParam) {
 }
 
 LRESULT CALLBACK InputHook::mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (wParam == WM_MOUSEMOVE) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
     if (nCode == HC_ACTION && instance_) {
-        const auto* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
         switch (wParam) {
             case WM_LBUTTONDOWN: instance_->handle_mouse_event(0, true); break;
             case WM_LBUTTONUP:   instance_->handle_mouse_event(0, false); break;
@@ -228,6 +231,7 @@ LRESULT CALLBACK InputHook::mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) 
             case WM_MBUTTONDOWN: instance_->handle_mouse_event(2, true); break;
             case WM_MBUTTONUP:   instance_->handle_mouse_event(2, false); break;
             case WM_XBUTTONDOWN: {
+                const auto* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
                 WORD xbtn = HIWORD(info->mouseData);
                 if (xbtn == XBUTTON1) {
                     instance_->handle_mouse_event(3, true);
@@ -237,6 +241,7 @@ LRESULT CALLBACK InputHook::mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) 
                 break;
             }
             case WM_XBUTTONUP: {
+                const auto* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
                 WORD xbtn = HIWORD(info->mouseData);
                 if (xbtn == XBUTTON1) {
                     instance_->handle_mouse_event(3, false);

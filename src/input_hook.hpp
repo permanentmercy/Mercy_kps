@@ -5,15 +5,15 @@
 #include <bitset>
 #include <cstdint>
 #include <functional>
-#include <string>
+#include <string_view>
 
 namespace mercy {
 
-bool key_code_matches(const std::string& configured, const std::string& pressed);
+bool key_code_matches(std::string_view configured, std::string_view pressed);
 
 class InputHook {
 public:
-    using Callback = std::function<void(const std::string& key_code, bool pressed)>;
+    using Callback = std::function<void(std::string_view key_code, bool pressed)>;
 
     InputHook() = default;
     ~InputHook();
@@ -26,7 +26,7 @@ public:
 private:
     static LRESULT CALLBACK kb_proc(int nCode, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam);
-    static const char* vk_to_key_code(DWORD vk, DWORD flags);
+    static std::string_view vk_to_key_code(DWORD vk, DWORD flags);
 
     void handle_vk_event(DWORD vk, DWORD flags, bool pressed);
     void handle_mouse_event(uint8_t button_idx, bool pressed);
