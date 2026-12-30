@@ -39,7 +39,7 @@ jobs:
         run: cmake -S . -B build -A x64
 
       - name: Build C++20 Release binary
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
 
       - name: Run C++20 Release unit tests
         run: ctest --test-dir build -C Release --output-on-failure

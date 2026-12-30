@@ -42,7 +42,7 @@
 
 ```powershell
 cmake -S . -B build -A x64
-cmake --build build --config Release
+cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -81,7 +81,7 @@ Mercy_kps/
 ```powershell
 pwsh -File scripts/check_standards.ps1
 cmake -S . -B build -A x64
-cmake --build build --config Release
+cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -110,7 +110,7 @@ Requires **Windows 10/11**, **CMake 3.20+**, and **MSVC (Visual Studio 2022+)**.
 
 ```powershell
 cmake -S . -B build -A x64
-cmake --build build --config Release
+cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 

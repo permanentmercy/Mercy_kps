@@ -32,14 +32,14 @@ jobs:
         run: cmake -S . -B build -A x64
 
       - name: Build Release binary and unit tests
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
 
       - name: Run C++20 Release unit tests
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Build and run Debug unit tests
         run: |
-          cmake --build build --config Debug --target MercyKPS_Tests
+          cmake --build build --config Debug --target MercyKPS_Tests --parallel
           ctest --test-dir build -C Debug --output-on-failure
 
       - name: Verify MercyKPS.exe size is under 5 MB

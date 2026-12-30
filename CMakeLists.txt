@@ -22,6 +22,7 @@ add_executable(MercyKPS WIN32
     src/editor_window.cpp
     src/dialogs.cpp
     src/tray_menu.cpp
+    src/ui_primitives.cpp
     src/resource.rc
 )
 
@@ -39,10 +40,12 @@ target_compile_definitions(MercyKPS PRIVATE
 
 if(MSVC)
     target_compile_options(MercyKPS PRIVATE
+        /MP
         /W4
+        /permissive-
         /utf-8
         /EHsc
-        $<$<CONFIG:Release>:/O2 /Os /GL /Gy /Gw>
+        $<$<CONFIG:Release>:/O2 /Os /GL /Gy /Gw /cgthreads8>
         $<$<CONFIG:Debug>:/Od /Zi>
     )
     target_link_options(MercyKPS PRIVATE
@@ -73,10 +76,13 @@ target_compile_definitions(MercyKPS_Tests PRIVATE
     _UNICODE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
+    MERCYKPS_VERSION_STR="${PROJECT_VERSION}"
 )
 if(MSVC)
     target_compile_options(MercyKPS_Tests PRIVATE
+        /MP
         /W4
+        /permissive-
         /utf-8
         /EHsc
         $<$<CONFIG:Release>:/O2>

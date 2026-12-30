@@ -305,7 +305,7 @@ switch ($Command) {
         } else {
             $buildDir = Join-Path $Root "build"
             & cmake -S $Root -B $buildDir -A x64; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & cmake --build $buildDir --config Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & cmake --build $buildDir --config Release --parallel; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & ctest --test-dir $buildDir -C Release --output-on-failure; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $exeSrc = Join-Path $buildDir "Release\MercyKPS.exe"
             if (-not (Test-Path $exeSrc)) { $exeSrc = Join-Path $buildDir "MercyKPS.exe" }
