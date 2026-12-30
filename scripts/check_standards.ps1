@@ -64,6 +64,16 @@ foreach ($file in ($SrcFiles + $TestFiles)) {
         if ($rel.StartsWith("src\") -and $line -match '\b(std::cout|std::cerr|printf\s*\(|fprintf\s*\(\s*std(out|err))') {
             Add-Violation "${rel}:${lineNo}: runtime module must use logger.hpp instead of console output"
         }
+
+        # All link libraries must be declared in CMakeLists.txt
+        if ($rel.StartsWith("src\") -and $line -match '#pragma\s+comment\s*\(\s*lib\b') {
+            Add-Violation "${rel}:${lineNo}: #pragma comment(lib, ...) is forbidden; declare link libraries in CMakeLists.txt"
+        }
+
+        # Hardcoded CJK wide string literals must live in src\i18n.cpp
+        if ($rel.StartsWith("src\") -and $file.Name -ne "i18n.cpp" -and $line -match 'L"[^"]*[\u4e00-\u9fff]') {
+            Add-Violation "${rel}:${lineNo}: hardcoded Chinese UI string literal must be moved to src\i18n.cpp"
+        }
     }
 }
 
@@ -130,12 +140,12 @@ if (-not (Test-Path $I18nPath)) {
 }
 
 # 6. Core modules must not depend on UI window headers
-$CoreHeaders = @("app_config.cpp", "audio_spectrum.cpp", "i18n.cpp", "input_hook.cpp", "logger.cpp", "rain_engine.cpp", "stats_engine.cpp")
+$CoreHeaders = @("app_config.cpp", "audio_spectrum.cpp", "i18n.cpp", "input_hook.cpp", "logger.cpp", "process_monitor.cpp", "rain_engine.cpp", "stats_engine.cpp", "updater.cpp")
 foreach ($name in $CoreHeaders) {
     $path = Join-Path $Root "src\$name"
     if (Test-Path $path) {
         $content = Get-Content -Path $path -Raw -Encoding UTF8
-        if ($content -match '#include\s+"(editor_window|overlay_window|dialogs|tray_menu)\.hpp"') {
+        if ($content -match '#include\s+"(editor_window|overlay_window|dialogs|color_picker_dialog|update_dialog|toast|tray_menu|ui_primitives)\.hpp"') {
             Add-Violation "src\${name}: core module must not depend on UI window header"
         }
     }

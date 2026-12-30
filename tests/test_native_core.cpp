@@ -500,6 +500,29 @@ void test_i18n() {
     ASSERT_TRUE(mercy::I18n::utf8_to_wide("").empty());
     ASSERT_TRUE(mercy::I18n::wide_to_utf8(L"").empty());
 
+    // Verify recently centralized keys exist in both zh_CN and en_US and differ where expected
+    const char* required_keys[] = {
+        "tray_bg_running", "tray_open_editor", "tray_hide_overlay", "tray_show_overlay",
+        "tray_lock_overlay", "tray_enable_rain", "tray_rain_dir_down", "tray_rain_dir_up",
+        "tray_reset_counters", "tray_reload_config", "tray_open_config_dir", "tray_exit",
+        "monitor_prefix", "lang_zh_cn", "format_painter_hint", "update_now",
+    };
+    for (const char* key : required_keys) {
+        mercy::I18n::set_language("zh_CN");
+        const std::wstring zh = mercy::I18n::w(key);
+        ASSERT_FALSE(zh.empty());
+        ASSERT_FALSE(zh == mercy::I18n::utf8_to_wide(key));
+
+        mercy::I18n::set_language("en_US");
+        const std::wstring en = mercy::I18n::w(key);
+        ASSERT_FALSE(en.empty());
+        ASSERT_FALSE(en == mercy::I18n::utf8_to_wide(key));
+
+        if (std::string(key) != "lang_zh_cn") {
+            ASSERT_FALSE(zh == en);
+        }
+    }
+
     // Restore default
     mercy::I18n::set_language("zh_CN");
 }
