@@ -22,7 +22,8 @@ AddKeyResult show_add_key_dialog(HWND parent);
 bool show_settings_dialog(HWND parent,
                           const std::filesystem::path& base_dir,
                           AppConfig& cfg,
-                          std::function<void()> on_changed);
+                          std::function<void()> on_changed,
+                          std::function<void()> on_check_updates = {});
 
 bool show_profile_dialog(HWND parent,
                          const std::filesystem::path& base_dir,

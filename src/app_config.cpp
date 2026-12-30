@@ -467,9 +467,30 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
             if (auto* v = root.get("language")) cfg.language = v->str(cfg.language);
             if (auto* v = root.get("enable_listener")) cfg.enable_listener = v->boolean(true);
             if (auto* v = root.get("autostart_enabled")) cfg.autostart_enabled = v->boolean(false);
+            if (auto* v = root.get("associated_startup_enabled")) {
+                cfg.associated_startup_enabled = v->boolean(false);
+            }
+            if (auto* arr = root.get("associated_app_paths"); arr && arr->is_arr()) {
+                for (const auto& elem : *arr->as_arr()) {
+                    if (elem.is_str()) {
+                        std::string p = elem.str();
+                        if (!p.empty()) cfg.associated_app_paths.push_back(std::move(p));
+                    }
+                }
+            } else if (auto* legacy = root.get("associated_app_path"); legacy && legacy->is_str()) {
+                std::string p = legacy->str();
+                if (!p.empty()) cfg.associated_app_paths.push_back(std::move(p));
+            }
+            if (auto* v = root.get("check_updates_on_startup")) {
+                cfg.check_updates_on_startup = v->boolean(true);
+            }
+            if (auto* v = root.get("ignored_update_version")) {
+                cfg.ignored_update_version = v->str();
+            }
             if (auto* v = root.get("last_profile")) cfg.last_profile = v->str(cfg.last_profile);
 
             if (auto* dw = root.get("display_window"); dw && dw->is_obj()) {
+                if (auto* v = dw->get("monitor")) cfg.display.monitor = v->integer(0);
                 if (auto* v = dw->get("x")) cfg.display.x = v->integer(cfg.display.x);
                 if (auto* v = dw->get("y")) cfg.display.y = v->integer(cfg.display.y);
                 if (auto* v = dw->get("width")) cfg.display.width = v->integer(cfg.display.width);
@@ -478,6 +499,8 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                 if (auto* v = dw->get("grid_size")) cfg.display.grid_size = v->integer(cfg.display.grid_size);
                 if (auto* v = dw->get("editor_key_size")) cfg.display.editor_key_size = v->integer(cfg.display.editor_key_size);
                 if (auto* v = dw->get("key_spacing")) cfg.display.key_spacing = v->integer(cfg.display.key_spacing);
+                if (auto* v = dw->get("text_offset_y")) cfg.display.text_offset_y = v->integer(0);
+                if (auto* v = dw->get("counter_offset_y")) cfg.display.counter_offset_y = v->integer(20);
                 if (auto* v = dw->get("click_through")) cfg.display.click_through = v->boolean(false);
                 cfg.display.background_color = parse_rgba(dw->get("background_color"), cfg.display.background_color);
                 if (auto* v = dw->get("picker_x")) cfg.control_window.picker_x = v->integer(-1);
@@ -490,6 +513,18 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                 if (auto* v = cw->get("width")) cfg.control_window.width = v->integer(1040);
                 if (auto* v = cw->get("height")) cfg.control_window.height = v->integer(660);
                 if (auto* v = cw->get("maximized")) cfg.control_window.maximized = v->boolean(false);
+                if (auto* ss = cw->get("splitter_sizes"); ss && ss->is_arr() && !ss->as_arr()->empty()) {
+                    cfg.control_window.sidebar_width = (*ss->as_arr())[0].integer(260);
+                } else if (auto* v = cw->get("sidebar_width")) {
+                    cfg.control_window.sidebar_width = v->integer(260);
+                }
+            }
+
+            if (auto* pd = root.get("profile_dialog"); pd && pd->is_obj()) {
+                if (auto* v = pd->get("x")) cfg.control_window.profile_x = v->integer(-1);
+                if (auto* v = pd->get("y")) cfg.control_window.profile_y = v->integer(-1);
+                if (auto* v = pd->get("width")) cfg.control_window.profile_w = v->integer(420);
+                if (auto* v = pd->get("height")) cfg.control_window.profile_h = v->integer(520);
             }
 
             if (auto* rain = root.get("rain"); rain && rain->is_obj()) {
@@ -509,9 +544,13 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
     if (cfg.last_profile.empty()) {
         cfg.last_profile = "settings/default.json";
     }
+    cfg.display.monitor = std::max(0, cfg.display.monitor);
     cfg.display.grid_size = std::max(0, cfg.display.grid_size);
     cfg.control_window.width = std::max(760, cfg.control_window.width);
     cfg.control_window.height = std::max(520, cfg.control_window.height);
+    cfg.control_window.sidebar_width = std::clamp(cfg.control_window.sidebar_width, 240, 360);
+    cfg.control_window.profile_w = std::max(320, cfg.control_window.profile_w);
+    cfg.control_window.profile_h = std::max(400, cfg.control_window.profile_h);
     cfg.rain.speed_up = std::max(0.1f, safe_float(cfg.rain.speed_up, 6.0f));
     cfg.rain.grow_speed = std::max(0.0f, safe_float(cfg.rain.grow_speed, 6.0f));
     cfg.rain.fade_speed = std::max(0.0f, safe_float(cfg.rain.fade_speed, 0.018f));
@@ -559,11 +598,13 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                     if (auto* v = kv.get("font_size")) item.font_size = v->integer(16);
                     if (auto* v = kv.get("font_bold")) item.font_bold = v->boolean(true);
                     if (auto* v = kv.get("press_scale")) item.press_scale = safe_float(v->flt(0.92f), 0.92f);
+                    if (auto* v = kv.get("simulate_press")) item.simulate_press = v->boolean(true);
                     if (auto* v = kv.get("show_counter")) item.show_counter = v->boolean(false);
                     if (auto* v = kv.get("counter")) item.counter = v->integer(0);
                     if (auto* v = kv.get("counter_size")) item.counter_size = v->integer(14);
                     if (auto* v = kv.get("counter_offset_x")) item.counter_offset_x = v->integer(0);
                     if (auto* v = kv.get("counter_offset_y")) item.counter_offset_y = v->integer(20);
+                    if (auto* v = kv.get("counter_autofit")) item.counter_autofit = v->boolean(true);
                     if (auto* v = kv.get("text_offset_y")) item.text_offset_y = v->integer(0);
                     if (auto* v = kv.get("rain_offset_y")) item.rain_offset_y = v->integer(0);
                     if (auto* v = kv.get("rain_thickness")) item.rain_thickness = v->integer(0);
@@ -578,7 +619,9 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                     if (auto* v = kv.get("viz_smoothing")) item.viz_smoothing = v->integer(item.viz_smoothing);
                     if (auto* v = kv.get("viz_mirror")) item.viz_mirror = v->boolean(item.viz_mirror);
                     if (auto* v = kv.get("viz_show_peaks")) item.viz_show_peaks = v->boolean(item.viz_show_peaks);
+                    if (auto* v = kv.get("viz_monstercat")) item.viz_monstercat = v->boolean(item.viz_monstercat);
                     if (auto* v = kv.get("viz_show_name")) item.viz_show_name = v->boolean(item.viz_show_name);
+                    if (auto* v = kv.get("viz_device_name")) item.viz_device_name = v->str();
                     item.viz_color_start = parse_rgba(kv.get("viz_color_start"), item.viz_color_start);
                     item.viz_color_end = parse_rgba(kv.get("viz_color_end"), item.viz_color_end);
 
@@ -609,14 +652,29 @@ bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfi
     if (!ofs) return false;
 
     std::string out;
-    out.reserve(1024);
+    out.reserve(1536);
     out += "{\n  \"version\": \"2.0\",\n  \"language\": \"";
     append_json_escaped(out, cfg.language);
     out += "\",\n  \"enable_listener\": ";
     append_bool(out, cfg.enable_listener);
     out += ",\n  \"autostart_enabled\": ";
     append_bool(out, cfg.autostart_enabled);
-    out += ",\n  \"display_window\": {\n    \"x\": ";
+    out += ",\n  \"associated_startup_enabled\": ";
+    append_bool(out, cfg.associated_startup_enabled);
+    out += ",\n  \"associated_app_paths\": [";
+    for (size_t i = 0; i < cfg.associated_app_paths.size(); ++i) {
+        if (i > 0) out += ", ";
+        out.push_back('"');
+        append_json_escaped(out, cfg.associated_app_paths[i]);
+        out.push_back('"');
+    }
+    out += "],\n  \"check_updates_on_startup\": ";
+    append_bool(out, cfg.check_updates_on_startup);
+    out += ",\n  \"ignored_update_version\": \"";
+    append_json_escaped(out, cfg.ignored_update_version);
+    out += "\",\n  \"display_window\": {\n    \"monitor\": ";
+    append_int(out, std::max(0, cfg.display.monitor));
+    out += ",\n    \"x\": ";
     append_int(out, cfg.display.x);
     out += ",\n    \"y\": ";
     append_int(out, cfg.display.y);
@@ -632,6 +690,10 @@ bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfi
     append_int(out, cfg.display.editor_key_size);
     out += ",\n    \"key_spacing\": ";
     append_int(out, cfg.display.key_spacing);
+    out += ",\n    \"text_offset_y\": ";
+    append_int(out, cfg.display.text_offset_y);
+    out += ",\n    \"counter_offset_y\": ";
+    append_int(out, cfg.display.counter_offset_y);
     out += ",\n    \"click_through\": ";
     append_bool(out, cfg.display.click_through);
     out += ",\n    \"background_color\": ";
@@ -640,6 +702,8 @@ bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfi
     append_int(out, cfg.control_window.picker_x);
     out += ",\n    \"picker_y\": ";
     append_int(out, cfg.control_window.picker_y);
+    const int sidebar_w = std::clamp(cfg.control_window.sidebar_width, 240, 360);
+    const int canvas_w = std::max(300, cfg.control_window.width - sidebar_w);
     out += "\n  },\n  \"control_window\": {\n    \"x\": ";
     append_int(out, cfg.control_window.x);
     out += ",\n    \"y\": ";
@@ -650,6 +714,18 @@ bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfi
     append_int(out, cfg.control_window.height);
     out += ",\n    \"maximized\": ";
     append_bool(out, cfg.control_window.maximized);
+    out += ",\n    \"splitter_sizes\": [";
+    append_int(out, sidebar_w);
+    out += ", ";
+    append_int(out, canvas_w);
+    out += "]\n  },\n  \"profile_dialog\": {\n    \"x\": ";
+    append_int(out, cfg.control_window.profile_x);
+    out += ",\n    \"y\": ";
+    append_int(out, cfg.control_window.profile_y);
+    out += ",\n    \"width\": ";
+    append_int(out, std::max(320, cfg.control_window.profile_w));
+    out += ",\n    \"height\": ";
+    append_int(out, std::max(400, cfg.control_window.profile_h));
     out += "\n  },\n  \"rain\": {\n    \"enabled\": ";
     append_bool(out, cfg.rain.enabled);
     out += ",\n    \"direction\": \"";
@@ -726,6 +802,8 @@ bool save_profile_counters(const std::filesystem::path& base_dir, const AppConfi
         append_bool(out, k.font_bold);
         out += ", \"press_scale\": ";
         append_float(out, safe_float(k.press_scale, 0.92f));
+        out += ", \"simulate_press\": ";
+        append_bool(out, k.simulate_press);
         out += ",\n      \"show_counter\": ";
         append_bool(out, k.show_counter);
         out += ", \"counter\": ";
@@ -736,6 +814,8 @@ bool save_profile_counters(const std::filesystem::path& base_dir, const AppConfi
         append_int(out, k.counter_offset_x);
         out += ", \"counter_offset_y\": ";
         append_int(out, k.counter_offset_y);
+        out += ", \"counter_autofit\": ";
+        append_bool(out, k.counter_autofit);
         out += ", \"text_offset_y\": ";
         append_int(out, k.text_offset_y);
         out += ",\n      \"rain_offset_y\": ";
@@ -762,9 +842,13 @@ bool save_profile_counters(const std::filesystem::path& base_dir, const AppConfi
         append_bool(out, k.viz_mirror);
         out += ", \"viz_show_peaks\": ";
         append_bool(out, k.viz_show_peaks);
+        out += ", \"viz_monstercat\": ";
+        append_bool(out, k.viz_monstercat);
         out += ", \"viz_show_name\": ";
         append_bool(out, k.viz_show_name);
-        out += ",\n      \"viz_color_start\": ";
+        out += ", \"viz_device_name\": \"";
+        append_json_escaped(out, k.viz_device_name);
+        out += "\",\n      \"viz_color_start\": ";
         append_rgba(out, k.viz_color_start);
         out += ",\n      \"viz_color_end\": ";
         append_rgba(out, k.viz_color_end);
@@ -774,6 +858,17 @@ bool save_profile_counters(const std::filesystem::path& base_dir, const AppConfi
 
     ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
     return ofs.good();
+}
+
+bool validate_profile_json_file(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return false;
+    const std::string content = read_text_file(path);
+    if (content.empty()) return false;
+    JsonVal root;
+    if (!JsonParser(content).parse(root) || !root.is_obj()) return false;
+    const JsonVal* keys = root.get("keys");
+    return keys != nullptr && keys->is_arr();
 }
 
 RectI compute_key_display_rect(const KeyItem& key, int grid_size, int key_spacing) {

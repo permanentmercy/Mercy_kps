@@ -5,15 +5,24 @@
 #include "input_hook.hpp"
 #include "logger.hpp"
 #include "overlay_window.hpp"
+#include "process_monitor.hpp"
+#include "toast.hpp"
 #include "tray_menu.hpp"
+#include "update_dialog.hpp"
+#include "updater.hpp"
 
 #include <windows.h>
 #include <shellapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -80,6 +89,55 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     mercy::TrayMenu tray;
     mercy::InputHook hook;
     mercy::EditorWindow editor(base_dir, cfg, overlay, hook);
+    mercy::ProcessMonitor proc_monitor;
+
+    overlay.set_visibility_callback([&](bool) {
+        editor.refresh_overlay_toggle();
+    });
+
+    bool last_assoc_enabled = cfg.associated_startup_enabled;
+    std::vector<std::string> last_assoc_paths = cfg.associated_app_paths;
+    auto sync_process_monitor = [&]() {
+        last_assoc_enabled = cfg.associated_startup_enabled;
+        last_assoc_paths = cfg.associated_app_paths;
+        proc_monitor.configure(cfg.associated_startup_enabled, cfg.associated_app_paths);
+    };
+
+    proc_monitor.set_callback([&](bool any_running) {
+        if (any_running) {
+            overlay.show_overlay(true);
+        } else if (!editor.hwnd() || !IsWindowVisible(editor.hwnd())) {
+            overlay.show_overlay(false);
+        }
+    });
+
+    constexpr UINT kMsgUpdateResult = WM_APP + 42;
+    const DWORD main_tid = GetCurrentThreadId();
+    std::atomic<bool> update_checking{false};
+    std::thread update_thread;
+
+    auto trigger_update_check = [&](bool manual) {
+        bool expected = false;
+        if (!update_checking.compare_exchange_strong(expected, true)) {
+            return;
+        }
+        if (update_thread.joinable()) {
+            update_thread.join();
+        }
+        update_thread = std::thread([manual, main_tid, &update_checking]() {
+            auto* res = new mercy::UpdateCheckResult(
+                mercy::check_latest_release(MERCYKPS_VERSION_STR));
+            update_checking.store(false);
+            if (!PostThreadMessageW(main_tid, kMsgUpdateResult, manual ? 1 : 0,
+                                    reinterpret_cast<LPARAM>(res))) {
+                delete res;
+            }
+        });
+    };
+
+    editor.set_check_updates_callback([&]() {
+        trigger_update_check(true);
+    });
 
     auto start_or_stop_hook = [&]() {
         if (cfg.enable_listener) {
@@ -132,9 +190,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
                 overlay.reload_config();
                 mercy::I18n::set_language(cfg.language);
                 start_or_stop_hook();
+                sync_process_monitor();
                 break;
             case mercy::kCmdOpenConfigDir:
                 ShellExecuteW(nullptr, L"open", base_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                break;
+            case mercy::kCmdCheckUpdate:
+                trigger_update_check(true);
                 break;
             case mercy::kCmdTaskbarCreated:
                 tray.recreate_icon();
@@ -159,16 +221,94 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
 
     tray.create(overlay.hwnd(), hInstance, mercy::OverlayWindow::WM_TRAYICON);
     start_or_stop_hook();
+    sync_process_monitor();
 
     const bool silent = (lpCmdLine && wcsstr(lpCmdLine, L"--silent") != nullptr);
-    if (!silent) {
+    if (proc_monitor.is_active()) {
+        proc_monitor.poll_once();
+        if (!proc_monitor.is_target_running()) {
+            overlay.show_overlay(false);
+        }
+        if (!silent) {
+            tray.show_balloon(
+                L"MercyKPS",
+                mercy::I18n::is_zh()
+                    ? L"MercyKPS 已在后台运行，等待关联程序启动"
+                    : L"MercyKPS is running in the background");
+        }
+    } else if (!silent) {
         open_editor();
+    }
+
+    const UINT_PTR proc_timer_id = SetTimer(nullptr, 0, 1000, nullptr);
+    UINT_PTR startup_update_timer_id = 0;
+    if (cfg.check_updates_on_startup) {
+        startup_update_timer_id = SetTimer(nullptr, 0, 2500, nullptr);
     }
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.hwnd == nullptr && msg.message == WM_TIMER) {
+            if (proc_timer_id != 0 && msg.wParam == proc_timer_id) {
+                if (cfg.associated_startup_enabled != last_assoc_enabled ||
+                    cfg.associated_app_paths != last_assoc_paths) {
+                    sync_process_monitor();
+                }
+                if (proc_monitor.is_active()) {
+                    proc_monitor.poll_once();
+                }
+            } else if (startup_update_timer_id != 0 && msg.wParam == startup_update_timer_id) {
+                KillTimer(nullptr, startup_update_timer_id);
+                startup_update_timer_id = 0;
+                trigger_update_check(false);
+            }
+            continue;
+        }
+        if (msg.hwnd == nullptr && msg.message == kMsgUpdateResult) {
+            const bool manual = (msg.wParam != 0);
+            std::unique_ptr<mercy::UpdateCheckResult> res(
+                reinterpret_cast<mercy::UpdateCheckResult*>(msg.lParam));
+            if (res && res->ok && res->has_update &&
+                (manual || res->release.version != cfg.ignored_update_version)) {
+                HWND parent = (editor.hwnd() && IsWindowVisible(editor.hwnd()))
+                                  ? editor.hwnd()
+                                  : nullptr;
+                const auto outcome = mercy::show_update_dialog(
+                    parent, MERCYKPS_VERSION_STR, res->release, base_dir);
+                if (outcome == mercy::UpdateDialogOutcome::SkipVersion) {
+                    cfg.ignored_update_version = res->release.version;
+                    mercy::save_app_config_state(base_dir, cfg);
+                } else if (outcome == mercy::UpdateDialogOutcome::Updated) {
+                    mercy::log_info("app", "Update applied, exiting for replacement");
+                    editor.set_force_close(true);
+                    editor.destroy();
+                    PostQuitMessage(0);
+                }
+            } else if (manual) {
+                const std::wstring feedback =
+                    (res && res->ok) ? mercy::I18n::w("update_latest")
+                                     : mercy::I18n::w("update_failed");
+                if (editor.hwnd() && IsWindowVisible(editor.hwnd())) {
+                    mercy::show_toast(editor.hwnd(), feedback);
+                } else {
+                    tray.show_balloon(L"MercyKPS", feedback);
+                }
+            }
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+
+    if (proc_timer_id != 0) KillTimer(nullptr, proc_timer_id);
+    if (startup_update_timer_id != 0) KillTimer(nullptr, startup_update_timer_id);
+    if (update_thread.joinable()) {
+        update_thread.join();
+    }
+    MSG leftover{};
+    while (PeekMessageW(&leftover, reinterpret_cast<HWND>(-1), kMsgUpdateResult,
+                        kMsgUpdateResult, PM_REMOVE)) {
+        delete reinterpret_cast<mercy::UpdateCheckResult*>(leftover.lParam);
     }
 
     hook.stop();

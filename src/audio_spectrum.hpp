@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -26,7 +27,9 @@ public:
     AudioCaptureNative(const AudioCaptureNative&) = delete;
     AudioCaptureNative& operator=(const AudioCaptureNative&) = delete;
 
-    void start();
+    static std::vector<std::string> enumerate_loopback_devices();
+
+    bool start(const std::string& device_name = {});
     void stop();
 
     bool is_running() const { return running_.load(std::memory_order_acquire); }
@@ -51,6 +54,7 @@ private:
     HANDLE stop_event_ = nullptr;
     std::mutex lifecycle_mutex_;
     std::thread thread_;
+    std::string device_name_;
 
     mutable std::mutex buf_mutex_;
     std::array<float, kRingSize> ring_{};

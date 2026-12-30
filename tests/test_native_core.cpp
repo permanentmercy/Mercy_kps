@@ -12,8 +12,10 @@
 #include "i18n.hpp"
 #include "input_hook.hpp"
 #include "logger.hpp"
+#include "process_monitor.hpp"
 #include "rain_engine.hpp"
 #include "stats_engine.hpp"
+#include "updater.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -780,6 +782,142 @@ void test_rain_engine_edge_cases() {
     ASSERT_TRUE(rain.bars()[1].opacity >= 0.0f && rain.bars()[1].opacity <= 1.0f);
 }
 
+void test_app_config_p0_p3_fields() {
+    ScopedTempDir tmp("config_p0_p3");
+
+    mercy::AppConfig cfg = mercy::load_app_config(tmp.path());
+
+    // KeyItem P0-P3 fields
+    ASSERT_FALSE(cfg.keys.empty());
+    cfg.keys[0].simulate_press = false;
+    cfg.keys[0].counter_autofit = false;
+    cfg.keys[0].viz_monstercat = false;
+    cfg.keys[0].viz_device_name = "Headphones (USB Audio)";
+
+    // DisplayConfig P0-P3 fields
+    cfg.display.monitor = 1;
+    cfg.display.text_offset_y = -6;
+    cfg.display.counter_offset_y = 28;
+
+    // ControlWindowConfig P0-P3 fields
+    cfg.control_window.sidebar_width = 310;
+    cfg.control_window.profile_x = 150;
+    cfg.control_window.profile_y = 95;
+    cfg.control_window.profile_w = 480;
+    cfg.control_window.profile_h = 560;
+
+    // AppConfig P0-P3 fields
+    cfg.associated_startup_enabled = true;
+    cfg.associated_app_paths = {"osu!.exe", "Games/MuseDash/MuseDash.exe"};
+    cfg.check_updates_on_startup = false;
+    cfg.ignored_update_version = "3.2.0";
+
+    ASSERT_TRUE(mercy::save_app_config_state(tmp.path(), cfg));
+    ASSERT_TRUE(mercy::save_profile_counters(tmp.path(), cfg));
+
+    mercy::AppConfig reloaded = mercy::load_app_config(tmp.path());
+    ASSERT_FALSE(reloaded.keys.empty());
+    ASSERT_FALSE(reloaded.keys[0].simulate_press);
+    ASSERT_FALSE(reloaded.keys[0].counter_autofit);
+    ASSERT_FALSE(reloaded.keys[0].viz_monstercat);
+    ASSERT_EQ(reloaded.keys[0].viz_device_name, std::string("Headphones (USB Audio)"));
+
+    ASSERT_EQ(reloaded.display.monitor, 1);
+    ASSERT_EQ(reloaded.display.text_offset_y, -6);
+    ASSERT_EQ(reloaded.display.counter_offset_y, 28);
+
+    ASSERT_EQ(reloaded.control_window.sidebar_width, 310);
+    ASSERT_EQ(reloaded.control_window.profile_x, 150);
+    ASSERT_EQ(reloaded.control_window.profile_y, 95);
+    ASSERT_EQ(reloaded.control_window.profile_w, 480);
+    ASSERT_EQ(reloaded.control_window.profile_h, 560);
+
+    ASSERT_TRUE(reloaded.associated_startup_enabled);
+    ASSERT_EQ(reloaded.associated_app_paths.size(), static_cast<size_t>(2));
+    ASSERT_EQ(reloaded.associated_app_paths[0], std::string("osu!.exe"));
+    ASSERT_EQ(reloaded.associated_app_paths[1], std::string("Games/MuseDash/MuseDash.exe"));
+    ASSERT_FALSE(reloaded.check_updates_on_startup);
+    ASSERT_EQ(reloaded.ignored_update_version, std::string("3.2.0"));
+
+    // validate_profile_json_file: valid vs invalid
+    const auto valid_path = tmp.path() / "settings" / "default.json";
+    ASSERT_TRUE(mercy::validate_profile_json_file(valid_path));
+
+    const auto missing_path = tmp.path() / "settings" / "does_not_exist.json";
+    ASSERT_FALSE(mercy::validate_profile_json_file(missing_path));
+
+    const auto broken_path = tmp.path() / "settings" / "broken.json";
+    {
+        std::ofstream ofs(broken_path, std::ios::binary);
+        ofs << "{ \"keys\": [ broken";
+    }
+    ASSERT_FALSE(mercy::validate_profile_json_file(broken_path));
+
+    const auto no_keys_path = tmp.path() / "settings" / "no_keys.json";
+    {
+        std::ofstream ofs(no_keys_path, std::ios::binary);
+        ofs << "{\"display\":{\"width\":800}}";
+    }
+    ASSERT_FALSE(mercy::validate_profile_json_file(no_keys_path));
+}
+
+void test_updater_logic() {
+    // SemVer comparison
+    ASSERT_TRUE(mercy::compare_semver("3.0.1", "3.0.0") > 0);
+    ASSERT_TRUE(mercy::compare_semver("3.0.0", "3.0.1") < 0);
+    ASSERT_TRUE(mercy::compare_semver("3.0.0", "3.0.0-rc.1") > 0);
+    ASSERT_TRUE(mercy::compare_semver("3.0.0-rc.1", "3.0.0") < 0);
+    ASSERT_EQ(mercy::compare_semver("v3.1.0", "3.1.0"), 0);
+
+    // SHA256SUMS.txt parsing
+    const std::string sums =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  other.zip\n"
+        "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD *MercyKPS-v3.1.0-win64.zip\n";
+    std::string parsed_hex;
+    ASSERT_TRUE(mercy::parse_sha256_for_file(sums, "MercyKPS-v3.1.0-win64.zip", parsed_hex));
+    ASSERT_EQ(parsed_hex,
+              std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    ASSERT_FALSE(mercy::parse_sha256_for_file(sums, "missing.zip", parsed_hex));
+
+    // compute_file_sha256_hex on "abc"
+    ScopedTempDir tmp("updater_sha256");
+    const auto abc_path = tmp.path() / "abc.bin";
+    {
+        std::ofstream ofs(abc_path, std::ios::binary);
+        ofs.write("abc", 3);
+    }
+    const std::string actual_hex = mercy::compute_file_sha256_hex(abc_path);
+    ASSERT_EQ(actual_hex,
+              std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+}
+
+void test_process_monitor() {
+    wchar_t exe_buf[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+    ASSERT_TRUE(len > 0 && len < MAX_PATH);
+    const std::string current_exe_name =
+        mercy::I18n::wide_to_utf8(std::filesystem::path(exe_buf).filename().wstring());
+    ASSERT_FALSE(current_exe_name.empty());
+
+    mercy::ProcessMonitor pm;
+    int callback_count = 0;
+    bool callback_last_state = false;
+    pm.set_callback([&](bool running) {
+        ++callback_count;
+        callback_last_state = running;
+    });
+
+    pm.configure(true, {current_exe_name});
+    ASSERT_TRUE(pm.is_active());
+    ASSERT_TRUE(pm.poll_once());
+    ASSERT_TRUE(pm.is_target_running());
+    ASSERT_EQ(callback_count, 1);
+    ASSERT_TRUE(callback_last_state);
+
+    pm.configure(false, {current_exe_name});
+    ASSERT_FALSE(pm.is_active());
+}
+
 }  // namespace
 
 int main() {
@@ -801,6 +939,9 @@ int main() {
         {"spectrum_engine", test_spectrum_engine},
         {"i18n", test_i18n},
         {"logger", test_logger},
+        {"app_config_p0_p3_fields", test_app_config_p0_p3_fields},
+        {"updater_logic", test_updater_logic},
+        {"process_monitor", test_process_monitor},
     };
 
     int failed = 0;

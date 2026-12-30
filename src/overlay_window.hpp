@@ -23,6 +23,12 @@
 
 namespace mercy {
 
+struct VizSlot {
+    SpectrumEngineNative engine;
+    std::vector<float> bars;
+    std::vector<float> peaks;
+};
+
 struct KeyVisualState {
     bool pressed = false;
     float scale = 1.0f;
@@ -30,10 +36,14 @@ struct KeyVisualState {
     float anim_target_scale = 1.0f;
     std::chrono::steady_clock::time_point anim_start_time{};
     bool animating = false;
+    int last_stat_val = 0;
+    std::chrono::steady_clock::time_point sim_press_until{};
+    bool sim_pressed = false;
     std::wstring label_wide;
     int cached_val = INT_MIN;
     std::wstring cached_val_wide;
     int cached_fit_size = 0;
+    std::unique_ptr<VizSlot> viz;
 };
 
 class OverlayWindow {
@@ -49,6 +59,7 @@ public:
 
     void show_overlay(bool visible);
     bool is_visible() const;
+    void set_visibility_callback(std::function<void(bool)> cb) { visibility_cb_ = std::move(cb); }
     void set_click_through(bool enabled, bool persist = true);
     bool is_click_through() const { return cfg_.display.click_through; }
 
@@ -80,9 +91,6 @@ private:
     AppConfig& cfg_;
     StatsEngine stats_;
     RainEngine rain_;
-    SpectrumEngineNative spectrum_;
-    std::vector<float> viz_bars_;
-    std::vector<float> viz_peaks_;
     std::vector<float> pcm_scratch_;
     std::vector<double> viz_ages_;
     std::vector<float> viz_draw_bars_;
@@ -90,9 +98,12 @@ private:
     std::vector<Gdiplus::PointF> wave_pts_;
     std::deque<std::chrono::steady_clock::time_point> viz_click_times_;
     std::vector<KeyVisualState> key_states_;
+    std::string audio_device_name_;
 
+    HWND owner_hwnd_ = nullptr;
     HWND hwnd_ = nullptr;
     TrayCommandCallback tray_cb_;
+    std::function<void(bool)> visibility_cb_;
     ULONG_PTR gdip_token_ = 0;
     UINT wm_taskbar_created_ = 0;
 

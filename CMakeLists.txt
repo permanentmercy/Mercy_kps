@@ -13,6 +13,8 @@ set(MERCYKPS_CORE_SOURCES
     src/logger.cpp
     src/i18n.cpp
     src/audio_spectrum.cpp
+    src/process_monitor.cpp
+    src/updater.cpp
 )
 
 add_executable(MercyKPS WIN32
@@ -22,6 +24,8 @@ add_executable(MercyKPS WIN32
     src/editor_window.cpp
     src/color_picker_dialog.cpp
     src/dialogs.cpp
+    src/toast.cpp
+    src/update_dialog.cpp
     src/tray_menu.cpp
     src/ui_primitives.cpp
     src/resource.rc
@@ -64,6 +68,8 @@ target_link_libraries(MercyKPS PRIVATE
     comdlg32
     advapi32
     ole32
+    winhttp
+    bcrypt
 )
 
 enable_testing()
@@ -90,5 +96,5 @@ if(MSVC)
         $<$<CONFIG:Debug>:/Od /Zi>
     )
 endif()
-target_link_libraries(MercyKPS_Tests PRIVATE user32 ole32)
+target_link_libraries(MercyKPS_Tests PRIVATE user32 ole32 winhttp bcrypt)
 add_test(NAME NativeCoreTests COMMAND MercyKPS_Tests)

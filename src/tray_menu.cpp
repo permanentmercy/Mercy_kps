@@ -1,5 +1,9 @@
 #include "tray_menu.hpp"
 
+#include "i18n.hpp"
+
+#include <cwchar>
+
 namespace mercy {
 
 TrayMenu::~TrayMenu() { destroy(); }
@@ -56,6 +60,7 @@ void TrayMenu::show_context_menu(HWND owner, bool overlay_visible, const AppConf
     add_item(kCmdResetCounters, zh ? L"计数清零" : L"Reset Counters");
     add_item(kCmdReloadConfig, zh ? L"重新加载配置" : L"Reload Config");
     add_item(kCmdOpenConfigDir, zh ? L"打开配置目录" : L"Open Config Folder");
+    add_item(kCmdCheckUpdate, I18n::w("tray_check_update").c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     add_item(kCmdExit, zh ? L"退出" : L"Exit");
 
@@ -78,6 +83,19 @@ void TrayMenu::show_context_menu(HWND owner, bool overlay_visible, const AppConf
     }
 
     DestroyMenu(menu);
+}
+
+void TrayMenu::show_balloon(const std::wstring& title, const std::wstring& message) {
+    if (!added_) return;
+    NOTIFYICONDATAW info{};
+    info.cbSize = sizeof(info);
+    info.hWnd = nid_.hWnd;
+    info.uID = nid_.uID;
+    info.uFlags = NIF_INFO;
+    info.dwInfoFlags = NIIF_INFO;
+    wcsncpy_s(info.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(info.szInfo, message.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &info);
 }
 
 }  // namespace mercy

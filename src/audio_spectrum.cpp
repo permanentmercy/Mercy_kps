@@ -5,12 +5,16 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
+#include <propsys.h>
+#include <initguid.h>
+#include <functiondiscoverykeys_devpkey.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <sstream>
+#include <string>
 
 namespace mercy {
 namespace {
@@ -56,6 +60,33 @@ std::string hr_hex(HRESULT hr) {
     std::ostringstream oss;
     oss << "0x" << std::hex << std::uppercase << static_cast<unsigned long>(hr);
     return oss.str();
+}
+
+std::string wide_to_utf8(const wchar_t* wstr) {
+    if (!wstr || !*wstr) return {};
+    const int len = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1) return {};
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+std::string get_device_friendly_name(IMMDevice* device) {
+    if (!device) return {};
+    ComPtr<IPropertyStore> props;
+    if (FAILED(device->OpenPropertyStore(STGM_READ, props.put())) || !props) {
+        return {};
+    }
+    PROPVARIANT var;
+    PropVariantInit(&var);
+    std::string name;
+    if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &var))) {
+        if (var.vt == VT_LPWSTR && var.pwszVal) {
+            name = wide_to_utf8(var.pwszVal);
+        }
+        PropVariantClear(&var);
+    }
+    return name;
 }
 
 enum class SampleFormat {
@@ -106,14 +137,74 @@ AudioCaptureNative::~AudioCaptureNative() {
     stop();
 }
 
-void AudioCaptureNative::start() {
+std::vector<std::string> AudioCaptureNative::enumerate_loopback_devices() {
+    std::vector<std::string> devices;
+    const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool com_owned = SUCCEEDED(com_hr);
+    if (FAILED(com_hr) && com_hr != RPC_E_CHANGED_MODE) {
+        log_error("audio", "enumerate_loopback_devices CoInitializeEx failed: " + hr_hex(com_hr));
+        return devices;
+    }
+
+    {
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                      __uuidof(IMMDeviceEnumerator),
+                                      reinterpret_cast<void**>(enumerator.put()));
+        if (SUCCEEDED(hr) && enumerator) {
+            ComPtr<IMMDeviceCollection> collection;
+            hr = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, collection.put());
+            if (SUCCEEDED(hr) && collection) {
+                UINT count = 0;
+                if (SUCCEEDED(collection->GetCount(&count))) {
+                    devices.reserve(count);
+                    for (UINT i = 0; i < count; ++i) {
+                        ComPtr<IMMDevice> dev;
+                        if (SUCCEEDED(collection->Item(i, dev.put())) && dev) {
+                            std::string name = get_device_friendly_name(dev.get());
+                            if (!name.empty()) {
+                                devices.push_back(std::move(name));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (com_owned) {
+        CoUninitialize();
+    }
+
+    std::sort(devices.begin(), devices.end());
+    return devices;
+}
+
+bool AudioCaptureNative::start(const std::string& device_name) {
+    bool need_restart = false;
+    {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        if (running_.load(std::memory_order_acquire)) {
+            if (!device_name.empty() && device_name != device_name_) {
+                need_restart = true;
+            } else {
+                return true;
+            }
+        }
+    }
+    if (need_restart) {
+        stop();
+    }
+
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     if (running_.load(std::memory_order_acquire)) {
-        return;
+        return true;
     }
     if (thread_.joinable()) {
         thread_.join();
     }
+
+    device_name_ = device_name;
 
     if (stop_event_) {
         ResetEvent(stop_event_);
@@ -131,6 +222,7 @@ void AudioCaptureNative::start() {
     }
 
     thread_ = std::thread(&AudioCaptureNative::capture_loop, this);
+    return true;
 }
 
 void AudioCaptureNative::stop() {
@@ -246,6 +338,12 @@ void AudioCaptureNative::capture_loop() {
         return;
     }
 
+    std::string target_device;
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        target_device = device_name_;
+    }
+
     int reconnect_delay_ms = 1500;
     std::vector<float> mono_scratch;
     mono_scratch.reserve(2048);
@@ -267,12 +365,37 @@ void AudioCaptureNative::capture_loop() {
             continue;
         }
 
-        hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.put());
-        if (FAILED(hr)) {
-            log_warn("audio", "GetDefaultAudioEndpoint(eRender, eConsole) failed: " + hr_hex(hr));
-            sleep_interruptible(reconnect_delay_ms);
-            reconnect_delay_ms = std::min(5000, reconnect_delay_ms + 1000);
-            continue;
+        if (!target_device.empty()) {
+            ComPtr<IMMDeviceCollection> collection;
+            hr = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, collection.put());
+            if (SUCCEEDED(hr) && collection) {
+                UINT count = 0;
+                if (SUCCEEDED(collection->GetCount(&count))) {
+                    for (UINT i = 0; i < count; ++i) {
+                        ComPtr<IMMDevice> candidate;
+                        if (SUCCEEDED(collection->Item(i, candidate.put())) && candidate) {
+                            if (get_device_friendly_name(candidate.get()) == target_device) {
+                                hr = collection->Item(i, device.put());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!device) {
+                log_warn("audio", "Requested loopback device not found (" + target_device +
+                                      "); falling back to default endpoint");
+            }
+        }
+
+        if (!device) {
+            hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.put());
+            if (FAILED(hr)) {
+                log_warn("audio", "GetDefaultAudioEndpoint(eRender, eConsole) failed: " + hr_hex(hr));
+                sleep_interruptible(reconnect_delay_ms);
+                reconnect_delay_ms = std::min(5000, reconnect_delay_ms + 1000);
+                continue;
+            }
         }
 
         hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,

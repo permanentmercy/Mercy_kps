@@ -67,10 +67,19 @@ OverlayWindow::~OverlayWindow() {
 }
 
 void OverlayWindow::sync_visual_states() {
-    key_states_.assign(cfg_.keys.size(), KeyVisualState{});
+    key_states_.clear();
+    key_states_.resize(cfg_.keys.size());
     has_audio_visualizer_ = false;
     has_kps_visualizer_ = false;
     has_stats_key_ = false;
+    audio_device_name_.clear();
+
+    int initial_total_clicks = 0;
+    for (const auto& k : cfg_.keys) {
+        if (k.key_type == "normal") {
+            initial_total_clicks += k.counter;
+        }
+    }
 
     for (size_t i = 0; i < cfg_.keys.size(); ++i) {
         const auto& k = cfg_.keys[i];
@@ -86,7 +95,11 @@ void OverlayWindow::sync_visual_states() {
         key_states_[i].label_wide = utf8_to_wide(label);
 
         if (k.key_type == "kps_visualizer") {
+            key_states_[i].viz = std::make_unique<VizSlot>();
             if (k.viz_source == "audio") {
+                if (!has_audio_visualizer_) {
+                    audio_device_name_ = k.viz_device_name;
+                }
                 has_audio_visualizer_ = true;
             } else {
                 has_kps_visualizer_ = true;
@@ -94,6 +107,9 @@ void OverlayWindow::sync_visual_states() {
         } else if (k.key_type == "kps" || k.key_type == "max_kps" || k.key_type == "bpm" ||
                    k.key_type == "total_clicks" || k.key_type == "active_keys_count") {
             has_stats_key_ = true;
+            if (k.key_type == "total_clicks") {
+                key_states_[i].last_stat_val = initial_total_clicks;
+            }
         }
     }
 
@@ -228,6 +244,24 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
     tray_cb_ = std::move(tray_cb);
     wm_taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
 
+    WNDCLASSEXW owner_wc{};
+    owner_wc.cbSize = sizeof(owner_wc);
+    owner_wc.lpfnWndProc = DefWindowProcW;
+    owner_wc.hInstance = hInstance;
+    owner_wc.lpszClassName = L"MercyKPS_HiddenOwner";
+    RegisterClassExW(&owner_wc);
+
+    owner_hwnd_ = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        owner_wc.lpszClassName,
+        L"",
+        WS_POPUP,
+        0, 0, 0, 0,
+        nullptr,
+        nullptr,
+        hInstance,
+        nullptr);
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = wnd_proc;
@@ -242,7 +276,9 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
     win_w_ = std::max(1, w);
     win_h_ = std::max(1, h);
 
-    DWORD ex_style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    // Use hidden tool-window owner so overlay stays hidden from taskbar AND visible to OBS Window Capture
+    DWORD ex_style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+    if (!owner_hwnd_) ex_style |= WS_EX_TOOLWINDOW;
     if (cfg_.display.click_through) ex_style |= WS_EX_TRANSPARENT;
 
     hwnd_ = CreateWindowExW(
@@ -254,15 +290,21 @@ bool OverlayWindow::create(HINSTANCE hInstance, TrayCommandCallback tray_cb) {
         cfg_.display.y,
         win_w_,
         win_h_,
-        nullptr,
+        owner_hwnd_,
         nullptr,
         hInstance,
         this);
-    if (!hwnd_) return false;
+    if (!hwnd_) {
+        if (owner_hwnd_) {
+            DestroyWindow(owner_hwnd_);
+            owner_hwnd_ = nullptr;
+        }
+        return false;
+    }
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     if (has_audio_visualizer_) {
-        AudioCaptureNative::instance().start();
+        AudioCaptureNative::instance().start(audio_device_name_);
     }
     set_timer_mode(TimerMode::Active16ms);
     render();
@@ -280,6 +322,11 @@ void OverlayWindow::destroy() {
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         DestroyWindow(h);
     }
+    HWND oh = owner_hwnd_;
+    owner_hwnd_ = nullptr;
+    if (oh) {
+        DestroyWindow(oh);
+    }
     release_surface();
 }
 
@@ -292,6 +339,9 @@ void OverlayWindow::show_overlay(bool visible) {
         render();
     } else {
         set_timer_mode(TimerMode::Stopped);
+    }
+    if (visibility_cb_) {
+        visibility_cb_(visible);
     }
 }
 
@@ -334,7 +384,7 @@ void OverlayWindow::sync_config_in_memory() {
     set_click_through(cfg_.display.click_through, false);
     update_window_size();
     if (has_audio_visualizer_) {
-        AudioCaptureNative::instance().start();
+        AudioCaptureNative::instance().start(audio_device_name_);
     } else {
         AudioCaptureNative::instance().stop();
     }
@@ -351,6 +401,7 @@ void OverlayWindow::reload_config() {
 
 void OverlayWindow::reset_counters() {
     for (auto& k : cfg_.keys) k.counter = 0;
+    for (auto& st : key_states_) st.last_stat_val = 0;
     stats_.reset_peak();
     save_profile_counters(base_dir_, cfg_);
     dirty_ = true;
@@ -463,59 +514,140 @@ void OverlayWindow::on_timer_tick() {
         }
     }
 
-    // Update visualizer spectrum if any kps_visualizer key exists
+    // Stat key 120ms simulated press animation on value increase
+    if (has_stats_key_) {
+        int total_clicks = 0;
+        int active_count = 0;
+        for (size_t i = 0; i < cfg_.keys.size(); ++i) {
+            if (cfg_.keys[i].key_type == "normal") {
+                total_clicks += cfg_.keys[i].counter;
+                if (i < key_states_.size() && key_states_[i].pressed) ++active_count;
+            }
+        }
+
+        for (size_t i = 0; i < cfg_.keys.size() && i < key_states_.size(); ++i) {
+            const auto& k = cfg_.keys[i];
+            int stat_val = 0;
+            if (k.key_type == "kps") stat_val = cached_kps_;
+            else if (k.key_type == "max_kps") stat_val = cached_peak_kps_;
+            else if (k.key_type == "bpm") stat_val = cached_bpm_;
+            else if (k.key_type == "total_clicks") stat_val = total_clicks;
+            else if (k.key_type == "active_keys_count") stat_val = active_count;
+            else continue;
+
+            auto& st = key_states_[i];
+            if (k.simulate_press) {
+                if (stat_val > st.last_stat_val) {
+                    st.sim_press_until = now_tick + std::chrono::milliseconds(120);
+                    if (!st.sim_pressed) {
+                        st.sim_pressed = true;
+                        if (std::fabs(k.press_scale - st.scale) > 0.0001f) {
+                            st.anim_start_scale = st.scale;
+                            st.anim_target_scale = k.press_scale;
+                            st.anim_start_time = now_tick;
+                            st.animating = true;
+                        } else {
+                            st.scale = k.press_scale;
+                            st.animating = false;
+                        }
+                    }
+                    animating = true;
+                    dirty_ = true;
+                }
+                st.last_stat_val = stat_val;
+
+                if (st.sim_pressed) {
+                    if (now_tick >= st.sim_press_until) {
+                        st.sim_pressed = false;
+                        if (std::fabs(1.0f - st.scale) > 0.0001f) {
+                            st.anim_start_scale = st.scale;
+                            st.anim_target_scale = 1.0f;
+                            st.anim_start_time = now_tick;
+                            st.animating = true;
+                        } else {
+                            st.scale = 1.0f;
+                            st.animating = false;
+                        }
+                        animating = true;
+                        dirty_ = true;
+                    } else {
+                        animating = true;
+                    }
+                }
+            } else {
+                st.last_stat_val = stat_val;
+                if (st.sim_pressed) {
+                    st.sim_pressed = false;
+                    st.scale = 1.0f;
+                    st.animating = false;
+                    dirty_ = true;
+                }
+            }
+        }
+    }
+
+    // Update every kps_visualizer key independently
     if (has_audio_visualizer_ || has_kps_visualizer_) {
-        auto has_active_bars = [this]() -> bool {
-            for (float v : viz_bars_) {
+        static const std::vector<float> kEmptyPcm;
+        auto has_active_bars = [](const VizSlot& slot) -> bool {
+            for (float v : slot.bars) {
                 if (v > 0.001f) return true;
             }
-            for (float v : viz_peaks_) {
+            for (float v : slot.peaks) {
                 if (v > 0.001f) return true;
             }
             return false;
         };
 
-        for (const auto& k : cfg_.keys) {
-            if (k.key_type != "kps_visualizer") continue;
-            int n_bars = std::max(4, k.viz_bar_count);
-            float smooth = std::clamp(k.viz_smoothing / 100.0f, 0.0f, 0.95f);
-            const bool was_active = has_active_bars();
+        int sr = 48000;
+        bool active_pcm = false;
+        if (has_audio_visualizer_) {
+            auto& ac = AudioCaptureNative::instance();
+            if (!ac.is_running()) ac.start(audio_device_name_);
+            const bool ok = ac.get_pcm_frame(pcm_scratch_, sr);
+            active_pcm = ok && !pcm_scratch_.empty();
+            if (active_pcm) {
+                set_timer_mode(TimerMode::Active16ms);
+            }
+        }
+
+        if (has_kps_visualizer_) {
+            while (!viz_click_times_.empty() &&
+                   std::chrono::duration<double>(now_tick - viz_click_times_.front()).count() > 2.0) {
+                viz_click_times_.pop_front();
+            }
+            viz_ages_.clear();
+            viz_ages_.reserve(viz_click_times_.size());
+            for (const auto& tp : viz_click_times_) {
+                viz_ages_.push_back(std::chrono::duration<double>(now_tick - tp).count());
+            }
+        }
+
+        for (size_t i = 0; i < cfg_.keys.size() && i < key_states_.size(); ++i) {
+            const auto& k = cfg_.keys[i];
+            if (k.key_type != "kps_visualizer" || !key_states_[i].viz) continue;
+            auto& slot = *key_states_[i].viz;
+            const int n_bars = std::max(4, k.viz_bar_count);
+            const float smooth = std::clamp(k.viz_smoothing / 100.0f, 0.0f, 0.95f);
+            const bool was_active = has_active_bars(slot);
+
             if (k.viz_source == "audio") {
-                static const std::vector<float> kEmptyPcm;
-                auto& ac = AudioCaptureNative::instance();
-                if (!ac.is_running()) ac.start();
-                int sr = 48000;
-                bool ok = ac.get_pcm_frame(pcm_scratch_, sr);
-                const bool active_pcm = ok && !pcm_scratch_.empty();
                 if (active_pcm || was_active) {
-                    if (active_pcm) {
-                        set_timer_mode(TimerMode::Active16ms);
-                    }
-                    spectrum_.process_audio(active_pcm ? pcm_scratch_ : kEmptyPcm, sr, n_bars, smooth, true,
-                                            viz_bars_, viz_peaks_);
-                    if (active_pcm || was_active || has_active_bars()) {
+                    slot.engine.process_audio(active_pcm ? pcm_scratch_ : kEmptyPcm, sr, n_bars, smooth,
+                                              k.viz_monstercat, slot.bars, slot.peaks);
+                    if (active_pcm || was_active || has_active_bars(slot)) {
                         animating = true;
                     }
                 }
             } else {
-                auto now = std::chrono::steady_clock::now();
-                while (!viz_click_times_.empty() &&
-                       std::chrono::duration<double>(now - viz_click_times_.front()).count() > 2.0) {
-                    viz_click_times_.pop_front();
-                }
                 if (!viz_click_times_.empty() || was_active) {
-                    viz_ages_.clear();
-                    viz_ages_.reserve(viz_click_times_.size());
-                    for (const auto& tp : viz_click_times_) {
-                        viz_ages_.push_back(std::chrono::duration<double>(now - tp).count());
-                    }
-                    spectrum_.process_kps(viz_ages_, n_bars, smooth, true, viz_bars_, viz_peaks_);
-                    if (!viz_click_times_.empty() || was_active || has_active_bars()) {
+                    slot.engine.process_kps(viz_ages_, n_bars, smooth, k.viz_monstercat,
+                                            slot.bars, slot.peaks);
+                    if (!viz_click_times_.empty() || was_active || has_active_bars(slot)) {
                         animating = true;
                     }
                 }
             }
-            break;
         }
     }
 
@@ -551,23 +683,6 @@ void OverlayWindow::render() {
         Gdiplus::SolidBrush shared_brush(Gdiplus::Color(0, 0, 0, 0));
         Gdiplus::Pen shared_pen(Gdiplus::Color(0, 0, 0, 0), 1.0f);
 
-        // 1. Draw Key Rain bars behind keys
-        for (const auto& bar : rain_.bars()) {
-            BYTE a = static_cast<BYTE>(std::clamp(static_cast<int>(bar.color.a * bar.opacity), 0, 255));
-            if (a == 0 || bar.height <= 0.5f) continue;
-
-            float bw = static_cast<float>(std::max(0, bar.border_width));
-            float draw_w = std::max(1.0f, bar.width - 2.0f * bw);
-            float draw_x = bar.cx - bar.width * 0.5f + bw;
-            float draw_top = bar.down ? (bar.anchor_y + bw) : (bar.anchor_y - bw - bar.height);
-            float r = std::max(0.0f, static_cast<float>(bar.corner_radius) - bw);
-
-            shared_path.Reset();
-            add_rounded_rect(shared_path, draw_x, draw_top, draw_w, bar.height, r);
-            shared_brush.SetColor(Gdiplus::Color(a, bar.color.r, bar.color.g, bar.color.b));
-            g.FillPath(&shared_brush, &shared_path);
-        }
-
         // Precompute aggregate stats once per frame
         int total_clicks = 0;
         int active_count = 0;
@@ -587,69 +702,106 @@ void OverlayWindow::render() {
 
         static const std::wstring kEmptyWide;
 
-        // 2. Draw keys
-        for (size_t i = 0; i < cfg_.keys.size(); ++i) {
-            const auto& k = cfg_.keys[i];
-            const bool is_pressed = (i < key_states_.size()) && key_states_[i].pressed;
-            const float scale = (i < key_states_.size()) ? key_states_[i].scale : 1.0f;
-            const std::wstring& wlabel = (i < key_states_.size()) ? key_states_[i].label_wide : kEmptyWide;
+        // Collect distinct layers from keys and rain bars for Z-order interleaving
+        std::vector<int> layers;
+        layers.reserve(cfg_.keys.size() + rain_.bars().size());
+        for (const auto& bar : rain_.bars()) {
+            layers.push_back(bar.rain_layer);
+        }
+        for (const auto& k : cfg_.keys) {
+            layers.push_back(k.key_layer);
+        }
+        std::sort(layers.begin(), layers.end());
+        layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
 
-            RectI r = compute_key_display_rect(k, cfg_.display.grid_size, cfg_.display.key_spacing);
+        // Interleave rain bars and keys by layer: for each layer L, draw rain bars first then keys
+        for (int layer : layers) {
+            for (const auto& bar : rain_.bars()) {
+                if (bar.rain_layer != layer) continue;
+                BYTE a = static_cast<BYTE>(std::clamp(static_cast<int>(bar.color.a * bar.opacity), 0, 255));
+                if (a == 0 || bar.height <= 0.5f) continue;
 
-            const bool need_transform = std::fabs(scale - 1.0f) > 1e-4f;
-            Gdiplus::GraphicsState state = 0;
-            if (need_transform) {
-                float cx = static_cast<float>(r.x) + static_cast<float>(r.w) * 0.5f;
-                float cy = static_cast<float>(r.y) + static_cast<float>(r.h) * 0.5f;
-                state = g.Save();
-                g.TranslateTransform(cx, cy);
-                g.ScaleTransform(scale, scale);
-                g.TranslateTransform(-cx, -cy);
+                float bw = static_cast<float>(std::max(0, bar.border_width));
+                float draw_w = std::max(1.0f, bar.width - 2.0f * bw);
+                float draw_x = bar.cx - bar.width * 0.5f + bw;
+                float draw_top = bar.down ? (bar.anchor_y + bw) : (bar.anchor_y - bw - bar.height);
+                float r = std::max(0.0f, static_cast<float>(bar.corner_radius) - bw);
+
+                shared_path.Reset();
+                add_rounded_rect(shared_path, draw_x, draw_top, draw_w, bar.height, r);
+                shared_brush.SetColor(Gdiplus::Color(a, bar.color.r, bar.color.g, bar.color.b));
+                g.FillPath(&shared_brush, &shared_path);
             }
 
-            float bw = static_cast<float>(std::max(0, k.border_width));
-            float inset = std::max(0.5f, bw * 0.5f);
-            float bg_w = std::max(1.0f, static_cast<float>(r.w) - std::max(1.0f, bw));
-            float bg_h = std::max(1.0f, static_cast<float>(r.h) - std::max(1.0f, bw));
-            shared_path.Reset();
-            add_rounded_rect(shared_path, static_cast<float>(r.x) + inset, static_cast<float>(r.y) + inset,
-                             bg_w, bg_h, static_cast<float>(k.corner_radius));
+            for (size_t i = 0; i < cfg_.keys.size(); ++i) {
+                const auto& k = cfg_.keys[i];
+                if (k.key_layer != layer) continue;
+                const bool is_pressed =
+                    (i < key_states_.size()) && (key_states_[i].pressed || key_states_[i].sim_pressed);
+                const float scale = (i < key_states_.size()) ? key_states_[i].scale : 1.0f;
+                const std::wstring& wlabel = (i < key_states_.size()) ? key_states_[i].label_wide : kEmptyWide;
 
-            ColorRGBA fill = is_pressed ? resolve_pressed_bg(k) : k.bg_color;
-            shared_brush.SetColor(Gdiplus::Color(fill.a, fill.r, fill.g, fill.b));
-            g.FillPath(&shared_brush, &shared_path);
+                RectI r = compute_key_display_rect(k, cfg_.display.grid_size, cfg_.display.key_spacing);
 
-            if (bw > 0.0f && k.border_color.a > 0) {
-                shared_pen.SetColor(
-                    Gdiplus::Color(k.border_color.a, k.border_color.r, k.border_color.g, k.border_color.b));
-                shared_pen.SetWidth(bw);
-                g.DrawPath(&shared_pen, &shared_path);
-            }
-
-            if (k.key_type == "kps_visualizer") {
-                float margin = std::max(bw, 2.0f);
-                float draw_w = std::max(2.0f, static_cast<float>(r.w) - margin * 2.0f);
-                float draw_h = std::max(2.0f, static_cast<float>(r.h) - margin * 2.0f);
-                float max_h_pct = std::clamp(k.viz_max_height, 10, 100) / 100.0f;
-                float gap = static_cast<float>(std::max(0, k.viz_bar_gap));
-
-                viz_draw_bars_.clear();
-                viz_draw_peaks_.clear();
-                if (viz_bars_.empty()) {
-                    const size_t n_default = static_cast<size_t>(std::max(4, k.viz_bar_count));
-                    viz_draw_bars_.assign(k.viz_mirror ? n_default * 2 : n_default, 0.0f);
-                    viz_draw_peaks_.assign(viz_draw_bars_.size(), 0.0f);
-                } else if (k.viz_mirror) {
-                    viz_draw_bars_.reserve(viz_bars_.size() * 2);
-                    viz_draw_bars_.insert(viz_draw_bars_.end(), viz_bars_.rbegin(), viz_bars_.rend());
-                    viz_draw_bars_.insert(viz_draw_bars_.end(), viz_bars_.begin(), viz_bars_.end());
-                    viz_draw_peaks_.reserve(viz_peaks_.size() * 2);
-                    viz_draw_peaks_.insert(viz_draw_peaks_.end(), viz_peaks_.rbegin(), viz_peaks_.rend());
-                    viz_draw_peaks_.insert(viz_draw_peaks_.end(), viz_peaks_.begin(), viz_peaks_.end());
-                } else {
-                    viz_draw_bars_.assign(viz_bars_.begin(), viz_bars_.end());
-                    viz_draw_peaks_.assign(viz_peaks_.begin(), viz_peaks_.end());
+                const bool need_transform = std::fabs(scale - 1.0f) > 1e-4f;
+                Gdiplus::GraphicsState state = 0;
+                if (need_transform) {
+                    float cx = static_cast<float>(r.x) + static_cast<float>(r.w) * 0.5f;
+                    float cy = static_cast<float>(r.y) + static_cast<float>(r.h) * 0.5f;
+                    state = g.Save();
+                    g.TranslateTransform(cx, cy);
+                    g.ScaleTransform(scale, scale);
+                    g.TranslateTransform(-cx, -cy);
                 }
+
+                float bw = static_cast<float>(std::max(0, k.border_width));
+                float inset = std::max(0.5f, bw * 0.5f);
+                float bg_w = std::max(1.0f, static_cast<float>(r.w) - std::max(1.0f, bw));
+                float bg_h = std::max(1.0f, static_cast<float>(r.h) - std::max(1.0f, bw));
+                shared_path.Reset();
+                add_rounded_rect(shared_path, static_cast<float>(r.x) + inset, static_cast<float>(r.y) + inset,
+                                 bg_w, bg_h, static_cast<float>(k.corner_radius));
+
+                ColorRGBA fill = is_pressed ? resolve_pressed_bg(k) : k.bg_color;
+                shared_brush.SetColor(Gdiplus::Color(fill.a, fill.r, fill.g, fill.b));
+                g.FillPath(&shared_brush, &shared_path);
+
+                if (bw > 0.0f && k.border_color.a > 0) {
+                    shared_pen.SetColor(
+                        Gdiplus::Color(k.border_color.a, k.border_color.r, k.border_color.g, k.border_color.b));
+                    shared_pen.SetWidth(bw);
+                    g.DrawPath(&shared_pen, &shared_path);
+                }
+
+                if (k.key_type == "kps_visualizer") {
+                    float margin = std::max(bw, 2.0f);
+                    float draw_w = std::max(2.0f, static_cast<float>(r.w) - margin * 2.0f);
+                    float draw_h = std::max(2.0f, static_cast<float>(r.h) - margin * 2.0f);
+                    float max_h_pct = std::clamp(k.viz_max_height, 10, 100) / 100.0f;
+                    float gap = static_cast<float>(std::max(0, k.viz_bar_gap));
+
+                    static const std::vector<float> kEmptyVec;
+                    const VizSlot* slot = (i < key_states_.size()) ? key_states_[i].viz.get() : nullptr;
+                    const std::vector<float>& src_bars = slot ? slot->bars : kEmptyVec;
+                    const std::vector<float>& src_peaks = slot ? slot->peaks : kEmptyVec;
+
+                    viz_draw_bars_.clear();
+                    viz_draw_peaks_.clear();
+                    if (src_bars.empty()) {
+                        const size_t n_default = static_cast<size_t>(std::max(4, k.viz_bar_count));
+                        viz_draw_bars_.assign(k.viz_mirror ? n_default * 2 : n_default, 0.0f);
+                        viz_draw_peaks_.assign(viz_draw_bars_.size(), 0.0f);
+                    } else if (k.viz_mirror) {
+                        viz_draw_bars_.reserve(src_bars.size() * 2);
+                        viz_draw_bars_.insert(viz_draw_bars_.end(), src_bars.rbegin(), src_bars.rend());
+                        viz_draw_bars_.insert(viz_draw_bars_.end(), src_bars.begin(), src_bars.end());
+                        viz_draw_peaks_.reserve(src_peaks.size() * 2);
+                        viz_draw_peaks_.insert(viz_draw_peaks_.end(), src_peaks.rbegin(), src_peaks.rend());
+                        viz_draw_peaks_.insert(viz_draw_peaks_.end(), src_peaks.begin(), src_peaks.end());
+                    } else {
+                        viz_draw_bars_.assign(src_bars.begin(), src_bars.end());
+                        viz_draw_peaks_.assign(src_peaks.begin(), src_peaks.end());
+                    }
 
                 int actual_n = static_cast<int>(viz_draw_bars_.size());
                 float total_gap = gap * static_cast<float>(std::max(0, actual_n - 1));
@@ -832,7 +984,7 @@ void OverlayWindow::render() {
                         Gdiplus::Color(k.text_color.a, k.text_color.r, k.text_color.g, k.text_color.b));
                     Gdiplus::Font* title_font = get_font(k.font_size, k.font_bold);
                     Gdiplus::RectF label_rect(static_cast<float>(r.x),
-                                              static_cast<float>(r.y + k.text_offset_y),
+                                              static_cast<float>(r.y + k.text_offset_y + cfg_.display.text_offset_y),
                                               static_cast<float>(r.w),
                                               static_cast<float>(r.h) * 0.4f);
                     g.DrawString(wlabel.c_str(), static_cast<INT>(wlabel.size()), title_font,
@@ -865,7 +1017,7 @@ void OverlayWindow::render() {
             Gdiplus::Font* title_font = get_font(k.font_size, k.font_bold);
 
             Gdiplus::RectF label_rect(static_cast<float>(r.x),
-                                      static_cast<float>(r.y + k.text_offset_y),
+                                      static_cast<float>(r.y + k.text_offset_y + cfg_.display.text_offset_y),
                                       static_cast<float>(r.w),
                                       static_cast<float>(r.h));
             g.DrawString(wlabel.c_str(), static_cast<INT>(wlabel.size()), title_font,
@@ -877,25 +1029,28 @@ void OverlayWindow::render() {
                     st.cached_val = val;
                     st.cached_val_wide = std::to_wstring(val);
                     int fit_size = std::max(4, k.counter_size);
-                    Gdiplus::Font* val_font = get_font(fit_size, k.font_bold);
-                    const float max_val_w = static_cast<float>(r.w) - 8.0f;
-                    if (max_val_w > 0.0f && !st.cached_val_wide.empty()) {
-                        Gdiplus::RectF bounds;
-                        const Gdiplus::PointF origin(0.0f, 0.0f);
-                        while (fit_size > 4) {
-                            g.MeasureString(st.cached_val_wide.c_str(),
-                                            static_cast<INT>(st.cached_val_wide.size()),
-                                            val_font, origin, text_fmt_.get(), &bounds);
-                            if (bounds.Width <= max_val_w) break;
-                            --fit_size;
-                            val_font = get_font(fit_size, k.font_bold);
+                    if (k.counter_autofit) {
+                        Gdiplus::Font* val_font = get_font(fit_size, k.font_bold);
+                        const float max_val_w = static_cast<float>(r.w) - 8.0f;
+                        if (max_val_w > 0.0f && !st.cached_val_wide.empty()) {
+                            Gdiplus::RectF bounds;
+                            const Gdiplus::PointF origin(0.0f, 0.0f);
+                            while (fit_size > 4) {
+                                g.MeasureString(st.cached_val_wide.c_str(),
+                                                static_cast<INT>(st.cached_val_wide.size()),
+                                                val_font, origin, text_fmt_.get(), &bounds);
+                                if (bounds.Width <= max_val_w) break;
+                                --fit_size;
+                                val_font = get_font(fit_size, k.font_bold);
+                            }
                         }
                     }
                     st.cached_fit_size = fit_size;
                 }
                 Gdiplus::Font* val_font = get_font(st.cached_fit_size, k.font_bold);
+                const int eff_counter_y = k.counter_offset_y + (cfg_.display.counter_offset_y - 20);
                 Gdiplus::RectF val_rect(static_cast<float>(r.x + k.counter_offset_x),
-                                        static_cast<float>(r.y + k.counter_offset_y),
+                                        static_cast<float>(r.y + eff_counter_y),
                                         static_cast<float>(r.w),
                                         static_cast<float>(r.h));
                 g.DrawString(st.cached_val_wide.c_str(), static_cast<INT>(st.cached_val_wide.size()),
@@ -903,6 +1058,7 @@ void OverlayWindow::render() {
             }
 
             if (need_transform) g.Restore(state);
+            }
         }
     }
 

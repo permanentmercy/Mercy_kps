@@ -39,12 +39,14 @@ struct KeyItem {
     int font_size = 16;
     bool font_bold = true;
     float press_scale = 0.92f;
+    bool simulate_press = true;
 
     bool show_counter = false;
     int counter = 0;
     int counter_size = 14;
     int counter_offset_x = 0;
     int counter_offset_y = 20;
+    bool counter_autofit = true;
     int text_offset_y = 0;
 
     int rain_offset_y = 0;
@@ -60,12 +62,15 @@ struct KeyItem {
     int viz_smoothing = 60;
     bool viz_mirror = false;
     bool viz_show_peaks = true;
+    bool viz_monstercat = true;
     bool viz_show_name = true;
+    std::string viz_device_name;
     ColorRGBA viz_color_start{108, 99, 255, 220};
     ColorRGBA viz_color_end{255, 80, 120, 220};
 };
 
 struct DisplayConfig {
+    int monitor = 0;
     int x = 100;
     int y = 100;
     int width = 1000;
@@ -74,6 +79,8 @@ struct DisplayConfig {
     int grid_size = 2;
     int editor_key_size = 60;
     int key_spacing = 0;
+    int text_offset_y = 0;
+    int counter_offset_y = 20;
     bool click_through = false;
     ColorRGBA background_color{0, 0, 0, 0};
 };
@@ -84,8 +91,13 @@ struct ControlWindowConfig {
     int width = 1040;
     int height = 660;
     bool maximized = false;
+    int sidebar_width = 260;
     int picker_x = -1;
     int picker_y = -1;
+    int profile_x = -1;
+    int profile_y = -1;
+    int profile_w = 420;
+    int profile_h = 520;
 };
 
 struct RainConfig {
@@ -102,6 +114,10 @@ struct AppConfig {
     std::string language = "zh_CN";
     bool enable_listener = true;
     bool autostart_enabled = false;
+    bool associated_startup_enabled = false;
+    std::vector<std::string> associated_app_paths;
+    bool check_updates_on_startup = true;
+    std::string ignored_update_version;
     std::string last_profile = "settings/default.json";
     DisplayConfig display;
     ControlWindowConfig control_window;
@@ -120,6 +136,7 @@ std::filesystem::path get_exe_dir();
 AppConfig load_app_config(const std::filesystem::path& base_dir);
 bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfig& cfg);
 bool save_profile_counters(const std::filesystem::path& base_dir, const AppConfig& cfg);
+bool validate_profile_json_file(const std::filesystem::path& path);
 
 RectI compute_key_display_rect(const KeyItem& key, int grid_size, int key_spacing);
 void compute_overlay_size(const AppConfig& cfg, int& out_w, int& out_h);
