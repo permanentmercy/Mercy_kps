@@ -194,6 +194,8 @@ const std::wstring& I18n::w(const char* key) {
         {"tray_reload_config", {L"重新加载配置", L"Reload Config"}},
         {"tray_open_config_dir", {L"打开配置目录", L"Open Config Folder"}},
         {"tray_exit", {L"退出", L"Exit"}},
+        {"tray_bg_running", {L"MercyKPS 已在后台运行，等待关联程序启动",
+                             L"MercyKPS is running in the background"}},
     };
     auto it = kDict.find(std::string_view(key));
     if (it != kDict.end()) {

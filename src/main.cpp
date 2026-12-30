@@ -232,9 +232,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
         if (!silent) {
             tray.show_balloon(
                 L"MercyKPS",
-                mercy::I18n::is_zh()
-                    ? L"MercyKPS 已在后台运行，等待关联程序启动"
-                    : L"MercyKPS is running in the background");
+                mercy::I18n::w("tray_bg_running").c_str());
         }
     } else if (!silent) {
         open_editor();
