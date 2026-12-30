@@ -428,10 +428,14 @@ switch ($Command) {
             if ($ans -notin @("y", "Y", "yes", "YES")) { Write-Host "Aborted."; exit 1 }
         }
 
-        Write-Host "[3/4] Updating CMakeLists.txt, CHANGELOG.md, and release banner..."
+        Write-Host "[3/4] Updating CMakeLists.txt and CHANGELOG.md..."
         Write-ProjectVersion $newVer
         [System.IO.File]::WriteAllText($ChangelogPath, $newCl, $Utf8NoBom)
-        New-ReleaseBanner $newVer $BannerDefaultPath
+        if (-not (Test-Path $BannerDefaultPath)) {
+            New-ReleaseBanner $newVer $BannerDefaultPath
+        } else {
+            Write-Host "Preserving existing release banner: $BannerDefaultPath"
+        }
 
         Write-Host "[4/4] Creating commit and tag $tag..."
         & git -C $Root add CMakeLists.txt CHANGELOG.md docs/release-banner.png; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
