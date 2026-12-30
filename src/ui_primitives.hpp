@@ -88,6 +88,16 @@ void draw_secondary_button(Gdiplus::Graphics& g,
                            float font_size = 12.5f);
 POINT center_on_parent(HWND parent, int w, int h);
 
+template <typename T>
+inline T* get_window_user_data(HWND hwnd) {
+    return reinterpret_cast<T*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+}
+
+template <typename T>
+inline void set_window_user_data(HWND hwnd, T* ptr) {
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(ptr));
+}
+
 // Shared base class for frameless dark Monochrome OLED modal dialogs.
 // Centralizes Win32 class registration, DWM rounded corners, modal loop,
 // mouse hover/press tracking, header dragging, and close handling.
@@ -102,6 +112,13 @@ public:
     bool tracking_mouse = false;
 
     bool show_modal(HWND parent, const wchar_t* cls_name, int w, int h, bool dbl_clicks = false);
+    bool show_modal(HWND parent,
+                    const wchar_t* cls_name,
+                    int x,
+                    int y,
+                    int w,
+                    int h,
+                    bool dbl_clicks = false);
 
 protected:
     HDC ensure_backbuffer(HDC hdc, int w, int h);
@@ -119,6 +136,9 @@ protected:
     virtual int hit_test(int x, int y) const = 0;
     virtual void on_click(HWND hwnd, int id) = 0;
 
+    virtual void on_created(HWND) {}
+    virtual bool handle_message(HWND, UINT, WPARAM, LPARAM, LRESULT&) { return false; }
+    virtual void on_destroy(HWND) {}
     virtual bool on_press(HWND, int) { return false; }
     virtual void on_double_click(HWND, int) {}
     virtual void on_mouse_wheel(HWND, int) {}

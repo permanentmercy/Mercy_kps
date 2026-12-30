@@ -73,203 +73,7 @@ void draw_tile_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& r
     draw_text(g, font_cache, label, rc, font_size, false, gdip(fg), Gdiplus::StringAlignmentCenter);
 }
 
-// ============================================================================
-// Extended Frameless Dialog Base (message hook + custom initial position)
-// ============================================================================
-
-class ExtendedFramelessDialog : public FramelessDialogBase {
-public:
-    bool show_modal_ex(HWND parent,
-                       const wchar_t* cls_name,
-                       int x,
-                       int y,
-                       int w,
-                       int h,
-                       bool dbl_clicks = false) {
-        GdipScope gdip_scope;
-        font_cache_ = std::make_unique<FontCache>(kUiFontName);
-        struct DialogResourceGuard {
-            ExtendedFramelessDialog* self;
-            ~DialogResourceGuard() {
-                self->release_backbuffer();
-                self->font_cache_.reset();
-            }
-        } res_guard{this};
-
-        ensure_class_ex(cls_name, dbl_clicks);
-
-        int px = x;
-        int py = y;
-        if (px == CW_USEDEFAULT || py == CW_USEDEFAULT) {
-            POINT pt = center_on_parent(parent, w, h);
-            px = static_cast<int>(pt.x);
-            py = static_cast<int>(pt.y);
-        }
-
-        HWND hwnd = CreateWindowExW(
-            0,
-            cls_name, L"",
-            WS_POPUP | WS_CLIPCHILDREN,
-            px, py, w, h,
-            parent, nullptr, GetModuleHandleW(nullptr), this);
-        if (!hwnd) return false;
-
-        enable_dwm_rounded_corners(hwnd);
-
-        if (parent && IsWindow(parent)) {
-            EnableWindow(parent, FALSE);
-        }
-        ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
-        SetForegroundWindow(hwnd);
-        SetFocus(hwnd);
-        on_created(hwnd);
-
-        MSG msg{};
-        bool repost_quit = false;
-        WPARAM quit_code = 0;
-        while (!done && IsWindow(hwnd)) {
-            BOOL ret = GetMessageW(&msg, nullptr, 0, 0);
-            if (ret == 0) {
-                repost_quit = true;
-                quit_code = msg.wParam;
-                break;
-            }
-            if (ret < 0) break;
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-
-        if (parent && IsWindow(parent)) {
-            EnableWindow(parent, TRUE);
-            SetForegroundWindow(parent);
-        }
-        if (IsWindow(hwnd)) {
-            DestroyWindow(hwnd);
-        }
-        if (repost_quit) {
-            PostQuitMessage(static_cast<int>(quit_code));
-        }
-        return true;
-    }
-
-protected:
-    virtual void on_created(HWND) {}
-    virtual bool handle_message(HWND, UINT, WPARAM, LPARAM, LRESULT&) { return false; }
-
-private:
-    static void ensure_class_ex(const wchar_t* cls_name, bool dbl_clicks) {
-        HINSTANCE hInst = GetModuleHandleW(nullptr);
-        WNDCLASSEXW wc{};
-        if (GetClassInfoExW(hInst, cls_name, &wc)) return;
-        wc.cbSize = sizeof(wc);
-        wc.style = dbl_clicks ? CS_DBLCLKS : 0;
-        wc.lpfnWndProc = wnd_proc_ex;
-        wc.hInstance = hInst;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = cls_name;
-        RegisterClassExW(&wc);
-    }
-
-    static LRESULT CALLBACK wnd_proc_ex(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        auto* self = reinterpret_cast<ExtendedFramelessDialog*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        if (msg == WM_NCCREATE) {
-            auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
-            return TRUE;
-        }
-        if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
-
-        LRESULT custom_res = 0;
-        if (self->handle_message(hwnd, msg, wParam, lParam, custom_res)) {
-            return custom_res;
-        }
-
-        switch (msg) {
-            case WM_ERASEBKGND:
-                return 1;
-            case WM_PAINT:
-                self->paint(hwnd);
-                return 0;
-            case WM_KEYDOWN:
-            case WM_SYSKEYDOWN:
-                if (self->on_key_down(hwnd, msg, wParam, lParam)) return 0;
-                break;
-            case WM_MOUSEWHEEL:
-                self->on_mouse_wheel(hwnd, GET_WHEEL_DELTA_WPARAM(wParam));
-                return 0;
-            case WM_MOUSEMOVE: {
-                if (!self->tracking_mouse) {
-                    TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
-                    TrackMouseEvent(&tme);
-                    self->tracking_mouse = true;
-                }
-                const int id = self->hit_test(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-                if (id != self->hover_id) {
-                    self->hover_id = id;
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-                return 0;
-            }
-            case WM_MOUSELEAVE:
-                self->tracking_mouse = false;
-                self->hover_id = -1;
-                self->pressed_id = -1;
-                self->close_pressed = false;
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            case WM_LBUTTONDBLCLK: {
-                const int id = self->hit_test(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-                self->on_double_click(hwnd, id);
-                return 0;
-            }
-            case WM_LBUTTONDOWN: {
-                const int x = GET_X_LPARAM(lParam);
-                const int y = GET_Y_LPARAM(lParam);
-                const int id = self->hit_test(x, y);
-                self->pressed_id = id;
-                if (id == 0) {
-                    self->close_pressed = true;
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                if (self->on_press(hwnd, id) || id >= 0) {
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                if (y < self->header_drag_height()) {
-                    ReleaseCapture();
-                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-                    return 0;
-                }
-                return 0;
-            }
-            case WM_LBUTTONUP: {
-                const int x = GET_X_LPARAM(lParam);
-                const int y = GET_Y_LPARAM(lParam);
-                const int id = self->hit_test(x, y);
-                const int prev_pressed = self->pressed_id;
-                self->pressed_id = -1;
-                self->close_pressed = false;
-                if (id < 0 || id != prev_pressed) {
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                self->on_click(hwnd, id);
-                return 0;
-            }
-            case WM_CLOSE:
-                self->on_close_requested();
-                return 0;
-            case WM_DESTROY:
-                self->done = true;
-                return 0;
-            default:
-                break;
-        }
-        return DefWindowProcW(hwnd, msg, wParam, lParam);
-    }
-};
+// ExtendedFramelessDialog has been merged into FramelessDialogBase in ui_primitives.hpp.
 
 // ============================================================================
 // Lightweight Confirm & Text Input Modals (Monochrome OLED)
@@ -415,7 +219,7 @@ bool show_confirm_dialog(HWND parent,
     return state.accepted;
 }
 
-struct TextInputDialogState final : public ExtendedFramelessDialog {
+struct TextInputDialogState final : public FramelessDialogBase {
     static constexpr int kW = 380;
     static constexpr int kH = 180;
     static constexpr int kMarginX = 20;
@@ -637,9 +441,9 @@ std::optional<std::wstring> show_text_input_dialog(HWND parent,
                                                    const std::wstring& title,
                                                    const std::wstring& initial) {
     TextInputDialogState state(title, initial);
-    if (!state.show_modal_ex(parent, L"MercyKPS_TextInputDialog",
-                             CW_USEDEFAULT, CW_USEDEFAULT,
-                             TextInputDialogState::kW, TextInputDialogState::kH)) {
+    if (!state.show_modal(parent, L"MercyKPS_TextInputDialog",
+                          CW_USEDEFAULT, CW_USEDEFAULT,
+                          TextInputDialogState::kW, TextInputDialogState::kH)) {
         return std::nullopt;
     }
     if (!state.accepted) return std::nullopt;
@@ -764,7 +568,7 @@ std::pair<std::string, std::string> vk_to_code_and_label(WPARAM wParam, LPARAM l
 // 1. Add Key Dialog
 // ============================================================================
 
-struct AddKeyDialogState final : public ExtendedFramelessDialog {
+struct AddKeyDialogState final : public FramelessDialogBase {
     static constexpr int kW = 440;
     static constexpr int kH = 392;
     static constexpr int kMarginX = 20;
@@ -1704,7 +1508,7 @@ std::wstring create_new_profile_file(const std::filesystem::path& base_dir) {
     return target.filename().wstring();
 }
 
-struct ProfileDialogState final : public ExtendedFramelessDialog {
+struct ProfileDialogState final : public FramelessDialogBase {
     static constexpr int kDefaultW = 420;
     static constexpr int kDefaultH = 520;
     static constexpr int kMinW = 320;
@@ -2233,9 +2037,9 @@ struct ProfileDialogState final : public ExtendedFramelessDialog {
 
 AddKeyResult show_add_key_dialog(HWND parent) {
     AddKeyDialogState state;
-    if (!state.show_modal_ex(parent, L"MercyKPS_AddKeyDialog",
-                             CW_USEDEFAULT, CW_USEDEFAULT,
-                             AddKeyDialogState::kW, AddKeyDialogState::kH)) {
+    if (!state.show_modal(parent, L"MercyKPS_AddKeyDialog",
+                          CW_USEDEFAULT, CW_USEDEFAULT,
+                          AddKeyDialogState::kW, AddKeyDialogState::kH)) {
         return {};
     }
     return state.result;
@@ -2281,8 +2085,8 @@ bool show_profile_dialog(HWND parent,
             init_y = cfg.control_window.profile_y;
         }
     }
-    if (!state.show_modal_ex(parent, L"MercyKPS_ProfileDialog",
-                             init_x, init_y, state.cur_w, state.cur_h, true)) {
+    if (!state.show_modal(parent, L"MercyKPS_ProfileDialog",
+                          init_x, init_y, state.cur_w, state.cur_h, true)) {
         return false;
     }
     return state.changed;

@@ -313,13 +313,18 @@ void FramelessDialogBase::ensure_class(const wchar_t* cls_name, bool dbl_clicks)
 }
 
 LRESULT CALLBACK FramelessDialogBase::wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    auto* self = reinterpret_cast<FramelessDialogBase*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    auto* self = get_window_user_data<FramelessDialogBase>(hwnd);
     if (msg == WM_NCCREATE) {
         auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+        set_window_user_data(hwnd, reinterpret_cast<FramelessDialogBase*>(cs->lpCreateParams));
         return TRUE;
     }
     if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+    LRESULT custom_res = 0;
+    if (self->handle_message(hwnd, msg, wParam, lParam, custom_res)) {
+        return custom_res;
+    }
 
     switch (msg) {
         case WM_ERASEBKGND:
@@ -398,6 +403,7 @@ LRESULT CALLBACK FramelessDialogBase::wnd_proc(HWND hwnd, UINT msg, WPARAM wPara
             self->on_close_requested();
             return 0;
         case WM_DESTROY:
+            self->on_destroy(hwnd);
             self->done = true;
             return 0;
         default:
@@ -408,6 +414,16 @@ LRESULT CALLBACK FramelessDialogBase::wnd_proc(HWND hwnd, UINT msg, WPARAM wPara
 
 bool FramelessDialogBase::show_modal(HWND parent,
                                      const wchar_t* cls_name,
+                                     int w,
+                                     int h,
+                                     bool dbl_clicks) {
+    return show_modal(parent, cls_name, CW_USEDEFAULT, CW_USEDEFAULT, w, h, dbl_clicks);
+}
+
+bool FramelessDialogBase::show_modal(HWND parent,
+                                     const wchar_t* cls_name,
+                                     int x,
+                                     int y,
                                      int w,
                                      int h,
                                      bool dbl_clicks) {
@@ -423,12 +439,19 @@ bool FramelessDialogBase::show_modal(HWND parent,
 
     ensure_class(cls_name, dbl_clicks);
 
-    POINT pt = center_on_parent(parent, w, h);
+    int px = x;
+    int py = y;
+    if (px == CW_USEDEFAULT || py == CW_USEDEFAULT) {
+        POINT pt = center_on_parent(parent, w, h);
+        px = static_cast<int>(pt.x);
+        py = static_cast<int>(pt.y);
+    }
+
     HWND hwnd = CreateWindowExW(
         0,
         cls_name, L"",
         WS_POPUP | WS_CLIPCHILDREN,
-        pt.x, pt.y, w, h,
+        px, py, w, h,
         parent, nullptr, GetModuleHandleW(nullptr), this);
     if (!hwnd) return false;
 
@@ -441,6 +464,7 @@ bool FramelessDialogBase::show_modal(HWND parent,
     UpdateWindow(hwnd);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
+    on_created(hwnd);
 
     MSG msg{};
     bool repost_quit = false;

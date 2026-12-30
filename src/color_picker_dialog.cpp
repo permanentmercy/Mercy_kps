@@ -302,10 +302,6 @@ protected:
     }
 
     void paint(HWND hwnd) override {
-        if (!initialized_) {
-            init_window(hwnd);
-        }
-
         PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
         HDC mem_dc = ensure_backbuffer(hdc, kW, kH);
@@ -578,8 +574,7 @@ private:
         rc_confirm_ = {153, 460, kW - 18, 492};
     }
 
-    void init_window(HWND hwnd) {
-        initialized_ = true;
+    void on_created(HWND hwnd) override {
         hwnd_ = hwnd;
 
         // Restore persisted picker position if valid, clamped to nearest monitor work area
@@ -600,10 +595,6 @@ private:
             }
             SetWindowPos(hwnd, nullptr, px, py, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
-
-        // Subclass dialog wndproc for smooth drag, WM_COMMAND, WM_CTLCOLOREDIT, WM_EXITSIZEMOVE
-        prev_wnd_proc_ = reinterpret_cast<WNDPROC>(
-            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(dialog_sub_proc)));
 
         // Create Hex EDIT control (Consolas 13px, kBgBase, kTextPrimary, 8-char limit)
         hex_font_ = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -626,7 +617,7 @@ private:
         if (edit_hex_) {
             SendMessageW(edit_hex_, WM_SETFONT, reinterpret_cast<WPARAM>(hex_font_), FALSE);
             SendMessageW(edit_hex_, EM_SETLIMITTEXT, 8, 0);
-            SetWindowLongPtrW(edit_hex_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+            set_window_user_data(edit_hex_, this);
             edit_orig_proc_ = reinterpret_cast<WNDPROC>(
                 SetWindowLongPtrW(edit_hex_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(edit_sub_proc)));
             sync_hex_edit();
@@ -636,15 +627,10 @@ private:
     void release_resources() {
         if (edit_hex_ && edit_orig_proc_ && IsWindow(edit_hex_)) {
             SetWindowLongPtrW(edit_hex_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(edit_orig_proc_));
-            SetWindowLongPtrW(edit_hex_, GWLP_USERDATA, 0);
+            set_window_user_data<ColorPickerDialog>(edit_hex_, nullptr);
         }
         edit_orig_proc_ = nullptr;
         edit_hex_ = nullptr;
-
-        if (hwnd_ && prev_wnd_proc_ && IsWindow(hwnd_)) {
-            SetWindowLongPtrW(hwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prev_wnd_proc_));
-        }
-        prev_wnd_proc_ = nullptr;
         hwnd_ = nullptr;
 
         sv_bmp_.reset();
@@ -805,7 +791,7 @@ private:
     }
 
     static LRESULT CALLBACK edit_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        auto* self = reinterpret_cast<ColorPickerDialog*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        auto* self = get_window_user_data<ColorPickerDialog>(hwnd);
         if (!self || !self->edit_orig_proc_) return DefWindowProcW(hwnd, msg, wParam, lParam);
         if (msg == WM_KEYDOWN) {
             if (wParam == VK_RETURN) {
@@ -824,102 +810,106 @@ private:
         return CallWindowProcW(self->edit_orig_proc_, hwnd, msg, wParam, lParam);
     }
 
-    static LRESULT CALLBACK dialog_sub_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        auto* base = reinterpret_cast<FramelessDialogBase*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        auto* self = static_cast<ColorPickerDialog*>(base);
-        if (!self || !self->prev_wnd_proc_) return DefWindowProcW(hwnd, msg, wParam, lParam);
-        WNDPROC next = self->prev_wnd_proc_;
+    void on_destroy(HWND) override {
+        release_resources();
+    }
 
+    bool handle_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& out) override {
         switch (msg) {
             case WM_CTLCOLOREDIT: {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
                 SetTextColor(hdc, kTextPrimary);
                 SetBkColor(hdc, kBgBase);
-                return reinterpret_cast<LRESULT>(self->hex_bg_brush_);
+                out = reinterpret_cast<LRESULT>(hex_bg_brush_);
+                return true;
             }
             case WM_COMMAND: {
                 const int cid = LOWORD(wParam);
                 const int code = HIWORD(wParam);
-                if (cid == kEditHexId && code == EN_CHANGE && !self->syncing_hex_ && self->edit_hex_) {
+                if (cid == kEditHexId && code == EN_CHANGE && !syncing_hex_ && edit_hex_) {
                     wchar_t wbuf[32]{};
-                    GetWindowTextW(self->edit_hex_, wbuf, 32);
+                    GetWindowTextW(edit_hex_, wbuf, 32);
                     std::string utf8 = I18n::wide_to_utf8(wbuf);
                     ColorRGBA parsed{};
-                    if (parse_hex_color(utf8, self->cur_color_.a, parsed)) {
-                        self->cur_color_ = parsed;
-                        rgb_to_hsv(self->cur_color_.r, self->cur_color_.g, self->cur_color_.b,
-                                   self->h_, self->s_, self->v_);
+                    if (parse_hex_color(utf8, cur_color_.a, parsed)) {
+                        cur_color_ = parsed;
+                        rgb_to_hsv(cur_color_.r, cur_color_.g, cur_color_.b,
+                                   h_, s_, v_);
                         InvalidateRect(hwnd, nullptr, FALSE);
                     }
-                    return 0;
+                    out = 0;
+                    return true;
                 }
                 break;
             }
             case WM_LBUTTONDOWN: {
                 const int x = GET_X_LPARAM(lParam);
                 const int y = GET_Y_LPARAM(lParam);
-                if (pt_in_rect(x, y, self->rc_sv_)) {
+                if (pt_in_rect(x, y, rc_sv_)) {
                     SetFocus(hwnd);
-                    self->drag_mode_ = DragMode::Sv;
+                    drag_mode_ = DragMode::Sv;
                     SetCapture(hwnd);
-                    self->update_drag(hwnd, x, y);
-                    return 0;
+                    update_drag(hwnd, x, y);
+                    out = 0;
+                    return true;
                 }
-                if (pt_in_rect(x, y, self->rc_hue_)) {
+                if (pt_in_rect(x, y, rc_hue_)) {
                     SetFocus(hwnd);
-                    self->drag_mode_ = DragMode::Hue;
+                    drag_mode_ = DragMode::Hue;
                     SetCapture(hwnd);
-                    self->update_drag(hwnd, x, y);
-                    return 0;
+                    update_drag(hwnd, x, y);
+                    out = 0;
+                    return true;
                 }
-                if (pt_in_rect(x, y, self->rc_alpha_)) {
+                if (pt_in_rect(x, y, rc_alpha_)) {
                     SetFocus(hwnd);
-                    self->drag_mode_ = DragMode::Alpha;
+                    drag_mode_ = DragMode::Alpha;
                     SetCapture(hwnd);
-                    self->update_drag(hwnd, x, y);
-                    return 0;
+                    update_drag(hwnd, x, y);
+                    out = 0;
+                    return true;
                 }
-                if (!pt_in_rect(x, y, self->rc_hex_row_)) {
+                if (!pt_in_rect(x, y, rc_hex_row_)) {
                     SetFocus(hwnd);
                 }
                 break;
             }
             case WM_MOUSEMOVE: {
-                if (self->drag_mode_ != DragMode::None) {
-                    self->update_drag(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-                    return 0;
+                if (drag_mode_ != DragMode::None) {
+                    update_drag(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+                    out = 0;
+                    return true;
                 }
                 break;
             }
             case WM_LBUTTONUP: {
-                if (self->drag_mode_ != DragMode::None) {
-                    self->drag_mode_ = DragMode::None;
+                if (drag_mode_ != DragMode::None) {
+                    drag_mode_ = DragMode::None;
                     ReleaseCapture();
-                    return 0;
+                    out = 0;
+                    return true;
                 }
                 break;
             }
             case WM_CAPTURECHANGED: {
-                self->drag_mode_ = DragMode::None;
-                return 0;
+                drag_mode_ = DragMode::None;
+                out = 0;
+                return true;
             }
             case WM_EXITSIZEMOVE: {
                 RECT rc{};
                 if (GetWindowRect(hwnd, &rc)) {
-                    self->cfg_.control_window.picker_x = static_cast<int>(rc.left);
-                    self->cfg_.control_window.picker_y = static_cast<int>(rc.top);
-                    save_app_config_state(self->base_dir_, self->cfg_);
+                    cfg_.control_window.picker_x = static_cast<int>(rc.left);
+                    cfg_.control_window.picker_y = static_cast<int>(rc.top);
+                    save_app_config_state(base_dir_, cfg_);
                 }
-                return 0;
-            }
-            case WM_DESTROY: {
-                self->release_resources();
-                return CallWindowProcW(next, hwnd, msg, wParam, lParam);
+                out = 0;
+                return true;
             }
             default:
                 break;
         }
-        return CallWindowProcW(next, hwnd, msg, wParam, lParam);
+        return false;
     }
 
     AppConfig& cfg_;
@@ -933,13 +923,11 @@ private:
     float v_ = 1.0f;
     float cached_sv_hue_ = -1.0f;
 
-    bool initialized_ = false;
     bool syncing_hex_ = false;
     DragMode drag_mode_ = DragMode::None;
 
     HWND hwnd_ = nullptr;
     HWND edit_hex_ = nullptr;
-    WNDPROC prev_wnd_proc_ = nullptr;
     WNDPROC edit_orig_proc_ = nullptr;
     HFONT hex_font_ = nullptr;
     HBRUSH hex_bg_brush_ = nullptr;

@@ -86,7 +86,6 @@ struct UpdateDialogState final : public FramelessDialogBase {
     RECT rc_btn_later{};
     RECT rc_btn_update{};
 
-    WNDPROC orig_wnd_proc = nullptr;
     std::atomic<bool> cancel_flag{false};
     std::mutex state_mutex;
     std::wstring shared_status;
@@ -131,57 +130,43 @@ struct UpdateDialogState final : public FramelessDialogBase {
         rc_btn_later = RECT{rc_btn_update.left - 8 - later_w, btn_y, rc_btn_update.left - 8, btn_y + btn_h};
     }
 
-    void ensure_subclassed(HWND hwnd) {
-        if (orig_wnd_proc || !hwnd) return;
-        orig_wnd_proc = reinterpret_cast<WNDPROC>(
-            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&subclass_wnd_proc)));
-    }
-
-    static LRESULT CALLBACK subclass_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        auto* base = reinterpret_cast<FramelessDialogBase*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        auto* self = static_cast<UpdateDialogState*>(base);
-        if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
-
-        WNDPROC orig = self->orig_wnd_proc;
+    bool handle_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM, LRESULT& out) override {
         if (msg == WM_APP_UPDATE_PROGRESS) {
-            self->progress_pct = std::clamp(static_cast<int>(wParam), 0, 100);
+            progress_pct = std::clamp(static_cast<int>(wParam), 0, 100);
             {
-                std::lock_guard<std::mutex> lock(self->state_mutex);
-                self->status_text = self->shared_status;
+                std::lock_guard<std::mutex> lock(state_mutex);
+                status_text = shared_status;
             }
             InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
+            out = 0;
+            return true;
         }
         if (msg == WM_APP_UPDATE_DONE) {
             const bool ok = (wParam != 0);
-            self->downloading = false;
+            downloading = false;
             if (ok) {
-                self->progress_pct = 100;
-                self->outcome = UpdateDialogOutcome::Updated;
-                self->done = true;
+                progress_pct = 100;
+                outcome = UpdateDialogOutcome::Updated;
+                done = true;
             } else {
-                std::lock_guard<std::mutex> lock(self->state_mutex);
-                self->error_text = self->shared_error;
+                std::lock_guard<std::mutex> lock(state_mutex);
+                error_text = shared_error;
             }
             InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
+            out = 0;
+            return true;
         }
-        if (msg == WM_DESTROY) {
-            self->cancel_flag.store(true);
-            if (orig) {
-                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig));
-                self->orig_wnd_proc = nullptr;
-            }
-        }
-        return orig ? CallWindowProcW(orig, hwnd, msg, wParam, lParam)
-                    : DefWindowProcW(hwnd, msg, wParam, lParam);
+        return false;
+    }
+
+    void on_destroy(HWND) override {
+        cancel_flag.store(true);
     }
 
     void start_update(HWND hwnd) {
         if (downloading) return;
         join_worker();
 
-        ensure_subclassed(hwnd);
         cancel_flag.store(false);
         downloading = true;
         progress_pct = 2;
