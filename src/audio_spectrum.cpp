@@ -221,7 +221,7 @@ bool AudioCaptureNative::start(const std::string& device_name) {
         write_pos_ = 0;
     }
 
-    thread_ = std::thread(&AudioCaptureNative::capture_loop, this);
+    thread_ = std::thread(&AudioCaptureNative::capture_loop, this, device_name);
     return true;
 }
 
@@ -329,19 +329,13 @@ void AudioCaptureNative::sleep_interruptible(int total_ms) const {
     }
 }
 
-void AudioCaptureNative::capture_loop() {
+void AudioCaptureNative::capture_loop(std::string target_device) {
     HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool com_owned = SUCCEEDED(com_hr);
     if (FAILED(com_hr) && com_hr != RPC_E_CHANGED_MODE) {
         log_error("audio", "CoInitializeEx failed: " + hr_hex(com_hr));
         running_.store(false, std::memory_order_release);
         return;
-    }
-
-    std::string target_device;
-    {
-        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-        target_device = device_name_;
     }
 
     int reconnect_delay_ms = 1500;

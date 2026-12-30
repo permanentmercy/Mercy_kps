@@ -43,7 +43,7 @@ public:
     std::vector<float> get_pcm_frame(int* out_sample_rate = nullptr) const;
 
 private:
-    void capture_loop();
+    void capture_loop(std::string target_device);
     void push_mono_samples(const float* samples, size_t count);
     void sleep_interruptible(int total_ms) const;
 

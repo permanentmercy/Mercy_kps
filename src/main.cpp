@@ -127,11 +127,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
         update_thread = std::thread([manual, main_tid, &update_checking]() {
             auto* res = new mercy::UpdateCheckResult(
                 mercy::check_latest_release(MERCYKPS_VERSION_STR));
-            update_checking.store(false);
             if (!PostThreadMessageW(main_tid, kMsgUpdateResult, manual ? 1 : 0,
                                     reinterpret_cast<LPARAM>(res))) {
                 delete res;
             }
+            update_checking.store(false);
         });
     };
 
