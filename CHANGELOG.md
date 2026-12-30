@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-30
+
+![MercyKPS v3.1.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v3.1.0/docs/release-banner.png)
+
+全面移除 Python 遗留代码并升级至纯 C++20 根目录工程，重构 Monochrome OLED 编辑器绘制与弹窗架构，修复音频捕获线程死锁并收紧测试与规范门禁。
+
+### 新增与重构
+
+- **纯 C++20 根目录架构**：彻底移除 Python 源代码与字节码残留，将原生 C++20 工程提升至仓库根目录，启用 MSVC 多线程编译（`/MP`、`/cgthreads8`）与 `CMakePresets.json`。
+- **Monochrome OLED 视觉与弹窗体系**：重建 HSV+Alpha 取色器，持久化编辑窗与取色器窗口几何位置，拆分 `dialogs.cpp` 为独立弹窗模块（添加按键、应用设置、配置方案管理），将公共按钮与无边框基类收敛至 `ui_primitives`。
+- **国际化与规范门禁**：补齐剩余 UI 文案与托盘提示至 `i18n.cpp`（154 个词条），新增 `docs/testing-standards.md`，强化 `scripts/check_standards.ps1` 对窄/宽中文字符串、注释空 `catch`、核心模块 `.hpp` 隔离与 `< 5 MB` 产物体积的检查。
+
+### 性能优化
+
+- **编辑器零漂移网格与最小脏矩形**：使用不透明 `PixelFormat32bppRGB` 位图按 `(grid_size, editor_key_size, key_spacing, cv_w, cv_h)` 缓存网格并以子区域直拷绘制；移除冗余圆角裁剪路径与属性面板半透明叠加；将拖拽、悬停、框选与属性面板移动收紧为局部脏矩形刷新，并移除拖动期间逐帧 `overlay_.sync_config_in_memory()`。
+- **后台内存释放与缓存上限**：编辑器隐藏到托盘（`SW_HIDE`）时释放后备缓冲、网格/棋盘格缓存、字体对象与 `redo_stack_`；`undo_stack_` / `redo_stack_` 切换为 `std::deque`；`FontCache::get` 增加 128 项上限；收紧后备缓冲缩容阈值至 `256px`。
+- **覆盖层属性守卫**：`OverlayWindow::set_click_through` 与 `update_window_size` 仅在状态/位置实际变化时调用 `SetWindowLongPtrW` / `SetWindowPos`。
+
+### 修复
+
+- **修复音频捕获死锁**：`AudioCaptureNative::capture_loop` 改为按值接收目标设备名，消除 `stop()` 持锁 `join()` 时与工作线程互等的死锁风险，并在 `MercyKPS_Tests` 中新增 `audio_capture_start_stop` 快速启停回归测试（16/16 通过）。
+- **修正更新检查状态顺序**：将 `update_checking.store(false)` 移至 `PostThreadMessageW` 完成之后。
+
 ## [3.0.0] - 2026-12-30
 
 ![MercyKPS v3.0.0](https://raw.githubusercontent.com/permanentmercy/Mercy_kps/v3.0.0/docs/release-banner.png)
