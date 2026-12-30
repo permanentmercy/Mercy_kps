@@ -13,10 +13,10 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-On Windows hosts where MSBuild incremental `tlog` triggers `FileTracker` `MSB4018`:
+On Windows hosts where MSBuild incremental `tlog` triggers `FileTracker` `MSB4018`, run from a **Developer Command Prompt for VS (x64)** (or initialize `vcvars64.bat` via `vswhere.exe`):
 
 ```cmd
-call "D:\software\VS\product\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --build build --config Release -- /t:Rebuild /p:TrackFileAccess=false /p:UseMultiToolTask=false && ctest --test-dir build -C Release --output-on-failure
+cmake --build build --config Release -- /t:Rebuild /p:TrackFileAccess=false /p:UseMultiToolTask=false && ctest --test-dir build -C Release --output-on-failure
 ```
 
 ### Pass Criteria

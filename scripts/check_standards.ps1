@@ -70,9 +70,12 @@ foreach ($file in ($SrcFiles + $TestFiles)) {
             Add-Violation "${rel}:${lineNo}: #pragma comment(lib, ...) is forbidden; declare link libraries in CMakeLists.txt"
         }
 
-        # Hardcoded CJK wide string literals must live in src\i18n.cpp
-        if ($rel.StartsWith("src\") -and $file.Name -ne "i18n.cpp" -and $line -match 'L"[^"]*[\u4e00-\u9fff]') {
-            Add-Violation "${rel}:${lineNo}: hardcoded Chinese UI string literal must be moved to src\i18n.cpp"
+        # Hardcoded CJK string literals (wide or narrow) must live in src\i18n.cpp
+        if ($rel.StartsWith("src\") -and $file.Name -ne "i18n.cpp") {
+            $codePart = $line -replace '//.*$', ''
+            if ($codePart -match 'L?"[^"]*[\u4e00-\u9fff]') {
+                Add-Violation "${rel}:${lineNo}: hardcoded Chinese UI string literal must be moved to src\i18n.cpp"
+            }
         }
     }
 }
@@ -83,7 +86,7 @@ foreach ($file in $SrcCppFiles) {
     $rel = $file.FullName.Substring($Root.Length + 1)
     $raw = Get-Content -Path $file.FullName -Raw -Encoding UTF8
     if (-not $raw) { continue }
-    $catchMatches = [regex]::Matches($raw, 'catch\s*\([^)]*\)\s*\{\s*\}')
+    $catchMatches = [regex]::Matches($raw, 'catch\s*\([^)]*\)\s*\{\s*(?://[^\r\n]*\s*|/\*[\s\S]*?\*/\s*)*\}')
     foreach ($m in $catchMatches) {
         $lineNo = Get-LineNumberAt $raw $m.Index
         Add-Violation "${rel}:${lineNo}: silent empty catch block is forbidden; log or handle the error"
@@ -139,8 +142,18 @@ if (-not (Test-Path $I18nPath)) {
     }
 }
 
-# 6. Core modules must not depend on UI window headers
-$CoreHeaders = @("app_config.cpp", "audio_spectrum.cpp", "i18n.cpp", "input_hook.cpp", "logger.cpp", "process_monitor.cpp", "rain_engine.cpp", "stats_engine.cpp", "updater.cpp")
+# 6. Core modules (.cpp and .hpp) must not depend on UI window headers
+$CoreHeaders = @(
+    "app_config.cpp", "app_config.hpp",
+    "audio_spectrum.cpp", "audio_spectrum.hpp",
+    "i18n.cpp", "i18n.hpp",
+    "input_hook.cpp", "input_hook.hpp",
+    "logger.cpp", "logger.hpp",
+    "process_monitor.cpp", "process_monitor.hpp",
+    "rain_engine.cpp", "rain_engine.hpp",
+    "stats_engine.cpp", "stats_engine.hpp",
+    "updater.cpp", "updater.hpp"
+)
 foreach ($name in $CoreHeaders) {
     $path = Join-Path $Root "src\$name"
     if (Test-Path $path) {
@@ -163,6 +176,16 @@ foreach ($psFile in $PsScripts) {
             $lineNo = $err.Extent.StartLineNumber
             Add-Violation "${rel}:${lineNo}: PowerShell syntax error: $($err.Message)"
         }
+    }
+}
+
+# 8. Release executable size gate (< 5 MB) when built
+$ReleaseExe = Join-Path $Root "build\Release\MercyKPS.exe"
+if (Test-Path $ReleaseExe) {
+    $exeBytes = (Get-Item $ReleaseExe).Length
+    $maxBytes = 5 * 1024 * 1024
+    if ($exeBytes -ge $maxBytes) {
+        Add-Violation ("build\Release\MercyKPS.exe exceeds 5 MB limit: {0} bytes" -f $exeBytes)
     }
 }
 

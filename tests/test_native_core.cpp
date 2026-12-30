@@ -941,6 +941,15 @@ void test_process_monitor() {
     ASSERT_FALSE(pm.is_active());
 }
 
+void test_audio_capture_start_stop() {
+    mercy::AudioCaptureNative cap;
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_TRUE(cap.start("nonexistent-device-for-test"));
+        cap.stop();
+        ASSERT_FALSE(cap.is_running());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -965,6 +974,7 @@ int main() {
         {"app_config_p0_p3_fields", test_app_config_p0_p3_fields},
         {"updater_logic", test_updater_logic},
         {"process_monitor", test_process_monitor},
+        {"audio_capture_start_stop", test_audio_capture_start_stop},
     };
 
     int failed = 0;
