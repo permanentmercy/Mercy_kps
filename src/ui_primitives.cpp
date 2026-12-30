@@ -153,6 +153,52 @@ void draw_text(Gdiplus::Graphics& g,
     draw_text(g, nullptr, text, rc, size_px, bold, color, h_align, v_align);
 }
 
+void draw_primary_button(Gdiplus::Graphics& g,
+                         FontCache* font_cache,
+                         const RECT& rc,
+                         std::wstring_view label,
+                         float radius,
+                         bool hovered,
+                         bool pressed,
+                         float font_size,
+                         bool disabled) {
+    if (disabled) {
+        fill_round_rect(g, rc, radius, gdip(kBgElevated));
+        stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
+        draw_text(g, font_cache, label, rc, font_size, true, gdip(kTextSubtle),
+                  Gdiplus::StringAlignmentCenter);
+        return;
+    }
+    const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
+    fill_round_rect(g, rc, radius, gdip(bg));
+    draw_text(g, font_cache, label, rc, font_size, true, gdip(kAccentFg),
+              Gdiplus::StringAlignmentCenter);
+}
+
+void draw_secondary_button(Gdiplus::Graphics& g,
+                           FontCache* font_cache,
+                           const RECT& rc,
+                           std::wstring_view label,
+                           float radius,
+                           bool hovered,
+                           bool pressed,
+                           bool disabled,
+                           float font_size) {
+    if (disabled) {
+        fill_round_rect(g, rc, radius, gdip(kBgElevated));
+        stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
+        draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextSubtle),
+                  Gdiplus::StringAlignmentCenter);
+        return;
+    }
+    const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
+    const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
+    fill_round_rect(g, rc, radius, gdip(bg));
+    stroke_round_rect(g, rc, radius, gdip(bd));
+    draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextPrimary),
+              Gdiplus::StringAlignmentCenter);
+}
+
 void draw_close_button(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool pressed) {
     if (pressed) {
         fill_round_rect(g, rc, 6.0f, gdip(kClosePressed));

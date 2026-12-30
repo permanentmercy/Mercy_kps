@@ -68,6 +68,24 @@ void draw_text(Gdiplus::Graphics& g,
 
 void draw_close_button(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool pressed);
 void draw_checkbox(Gdiplus::Graphics& g, const RECT& box, bool checked, bool hovered);
+void draw_primary_button(Gdiplus::Graphics& g,
+                         FontCache* font_cache,
+                         const RECT& rc,
+                         std::wstring_view label,
+                         float radius,
+                         bool hovered,
+                         bool pressed,
+                         float font_size = 12.5f,
+                         bool disabled = false);
+void draw_secondary_button(Gdiplus::Graphics& g,
+                           FontCache* font_cache,
+                           const RECT& rc,
+                           std::wstring_view label,
+                           float radius,
+                           bool hovered,
+                           bool pressed,
+                           bool disabled = false,
+                           float font_size = 12.5f);
 POINT center_on_parent(HWND parent, int w, int h);
 
 // Shared base class for frameless dark Monochrome OLED modal dialogs.

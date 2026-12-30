@@ -52,34 +52,6 @@ std::wstring normalize_notes(const std::string& raw, const std::string& fallback
     return I18n::utf8_to_wide(cleaned);
 }
 
-void draw_primary_btn(Gdiplus::Graphics& g, FontCache* fc, const RECT& rc,
-                      std::wstring_view label, bool hovered, bool pressed, bool disabled) {
-    if (disabled) {
-        fill_round_rect(g, rc, 6.0f, gdip(kBgElevated));
-        stroke_round_rect(g, rc, 6.0f, gdip(kBorderSubtle));
-        draw_text(g, fc, label, rc, 12.5f, true, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
-        return;
-    }
-    const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
-    fill_round_rect(g, rc, 6.0f, gdip(bg));
-    draw_text(g, fc, label, rc, 12.5f, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
-}
-
-void draw_secondary_btn(Gdiplus::Graphics& g, FontCache* fc, const RECT& rc,
-                        std::wstring_view label, bool hovered, bool pressed, bool disabled) {
-    if (disabled) {
-        fill_round_rect(g, rc, 6.0f, gdip(kBgElevated));
-        stroke_round_rect(g, rc, 6.0f, gdip(kBorderSubtle));
-        draw_text(g, fc, label, rc, 12.0f, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
-        return;
-    }
-    const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
-    const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
-    fill_round_rect(g, rc, 6.0f, gdip(bg));
-    stroke_round_rect(g, rc, 6.0f, gdip(bd));
-    draw_text(g, fc, label, rc, 12.0f, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
-}
-
 struct UpdateDialogState final : public FramelessDialogBase {
     static constexpr int kW = 500;
     static constexpr int kH = 420;
@@ -405,17 +377,17 @@ struct UpdateDialogState final : public FramelessDialogBase {
         }
 
         // Footer buttons
-        draw_secondary_btn(g, font_cache_.get(), rc_btn_skip, I18n::w("update_skip"),
-                           hover_id == kIdSkip, pressed_id == kIdSkip, downloading);
-        draw_secondary_btn(g, font_cache_.get(), rc_btn_page, I18n::w("update_open_page"),
-                           hover_id == kIdOpenPage, pressed_id == kIdOpenPage, false);
+        draw_secondary_button(g, font_cache_.get(), rc_btn_skip, I18n::w("update_skip"), 6.0f,
+                              hover_id == kIdSkip, pressed_id == kIdSkip, downloading, 12.0f);
+        draw_secondary_button(g, font_cache_.get(), rc_btn_page, I18n::w("update_open_page"), 6.0f,
+                              hover_id == kIdOpenPage, pressed_id == kIdOpenPage, false, 12.0f);
 
         const std::wstring& later_label = downloading ? I18n::w("cancel") : I18n::w("update_later");
-        draw_secondary_btn(g, font_cache_.get(), rc_btn_later, later_label,
-                           hover_id == kIdLater, pressed_id == kIdLater, false);
+        draw_secondary_button(g, font_cache_.get(), rc_btn_later, later_label, 6.0f,
+                              hover_id == kIdLater, pressed_id == kIdLater, false, 12.0f);
 
-        draw_primary_btn(g, font_cache_.get(), rc_btn_update, I18n::w("update_now"),
-                         hover_id == kIdUpdateNow, pressed_id == kIdUpdateNow, downloading);
+        draw_primary_button(g, font_cache_.get(), rc_btn_update, I18n::w("update_now"), 6.0f,
+                            hover_id == kIdUpdateNow, pressed_id == kIdUpdateNow, 12.5f, downloading);
 
         BitBlt(hdc, 0, 0, kW, kH, mem_dc, 0, 0, SRCCOPY);
         EndPaint(hwnd, &ps);
