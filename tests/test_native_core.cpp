@@ -677,6 +677,50 @@ void test_app_config_edge_cases() {
     }
 }
 
+void test_control_window_geometry_roundtrip() {
+    ScopedTempDir tmp("control_window_geom");
+
+    // 1. Default values on fresh directory
+    mercy::AppConfig cfg = mercy::load_app_config(tmp.path());
+    ASSERT_EQ(cfg.control_window.x, -1);
+    ASSERT_EQ(cfg.control_window.y, -1);
+    ASSERT_EQ(cfg.control_window.width, 1040);
+    ASSERT_EQ(cfg.control_window.height, 660);
+    ASSERT_FALSE(cfg.control_window.maximized);
+    ASSERT_EQ(cfg.control_window.picker_x, -1);
+    ASSERT_EQ(cfg.control_window.picker_y, -1);
+
+    // 2. Round-trip persistence of all control_window and picker fields
+    cfg.control_window.x = 120;
+    cfg.control_window.y = 85;
+    cfg.control_window.width = 1280;
+    cfg.control_window.height = 760;
+    cfg.control_window.maximized = true;
+    cfg.control_window.picker_x = 340;
+    cfg.control_window.picker_y = 215;
+    ASSERT_TRUE(mercy::save_app_config_state(tmp.path(), cfg));
+
+    mercy::AppConfig reloaded = mercy::load_app_config(tmp.path());
+    ASSERT_EQ(reloaded.control_window.x, 120);
+    ASSERT_EQ(reloaded.control_window.y, 85);
+    ASSERT_EQ(reloaded.control_window.width, 1280);
+    ASSERT_EQ(reloaded.control_window.height, 760);
+    ASSERT_TRUE(reloaded.control_window.maximized);
+    ASSERT_EQ(reloaded.control_window.picker_x, 340);
+    ASSERT_EQ(reloaded.control_window.picker_y, 215);
+
+    // 3. Width / height below minimums clamp safely to 760 x 520
+    cfg.control_window.width = 320;
+    cfg.control_window.height = 240;
+    cfg.control_window.maximized = false;
+    ASSERT_TRUE(mercy::save_app_config_state(tmp.path(), cfg));
+
+    mercy::AppConfig clamped = mercy::load_app_config(tmp.path());
+    ASSERT_EQ(clamped.control_window.width, 760);
+    ASSERT_EQ(clamped.control_window.height, 520);
+    ASSERT_FALSE(clamped.control_window.maximized);
+}
+
 void test_rain_engine_edge_cases() {
     mercy::AppConfig cfg;
     cfg.display.grid_size = 0;
@@ -747,6 +791,7 @@ int main() {
     const std::vector<TestCase> tests = {
         {"app_config_defaults_and_roundtrip", test_app_config_defaults_and_roundtrip},
         {"app_config_edge_cases", test_app_config_edge_cases},
+        {"control_window_geometry_roundtrip", test_control_window_geometry_roundtrip},
         {"layout_and_overlay_size", test_layout_and_overlay_size},
         {"resolve_pressed_bg", test_resolve_pressed_bg},
         {"key_code_matches", test_key_code_matches},

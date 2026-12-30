@@ -78,6 +78,16 @@ struct DisplayConfig {
     ColorRGBA background_color{0, 0, 0, 0};
 };
 
+struct ControlWindowConfig {
+    int x = -1;
+    int y = -1;
+    int width = 1040;
+    int height = 660;
+    bool maximized = false;
+    int picker_x = -1;
+    int picker_y = -1;
+};
+
 struct RainConfig {
     bool enabled = true;
     std::string direction = "up";  // "up" or "down"
@@ -94,6 +104,7 @@ struct AppConfig {
     bool autostart_enabled = false;
     std::string last_profile = "settings/default.json";
     DisplayConfig display;
+    ControlWindowConfig control_window;
     RainConfig rain;
     std::vector<KeyItem> keys;
 };

@@ -59,6 +59,7 @@ private:
     struct CheckerBrushCache;
 
     void recompute_layout();
+    void capture_window_geometry();
     void sync_edit_controls();
     void ensure_backbuffer(HDC hdc, int w, int h);
     void release_backbuffer();
@@ -128,6 +129,7 @@ private:
     int back_h_ = 0;
 
     bool force_close_ = false;
+    bool first_show_ = true;
     bool syncing_edits_ = false;
     bool edit_undo_pushed_ = false;
     bool save_debounce_pending_ = false;

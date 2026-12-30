@@ -107,6 +107,11 @@ const std::wstring& I18n::w(const char* key) {
         {"viz_wave", {L"丝滑曲线", L"Smooth Wave"}},
         {"viz_led", {L"分段霓虹", L"Segmented LED"}},
         {"viz_mirror", {L"镜像对称", L"Mirror"}},
+        {"select_color", {L"选择颜色", L"Select Color"}},
+        {"old_color", {L"旧", L"Old"}},
+        {"new_color", {L"新", L"New"}},
+        {"confirm", {L"确定", L"OK"}},
+        {"cancel", {L"取消", L"Cancel"}},
     };
     auto it = kDict.find(std::string_view(key));
     if (it != kDict.end()) {

@@ -1,5 +1,6 @@
 #include "editor_window.hpp"
 
+#include "color_picker_dialog.hpp"
 #include "dialogs.hpp"
 #include "i18n.hpp"
 #include "theme.hpp"
@@ -7,7 +8,6 @@
 
 #include <windows.h>
 #include <windowsx.h>
-#include <commdlg.h>
 #include <objidl.h>
 #include <gdiplus.h>
 
@@ -330,10 +330,32 @@ bool EditorWindow::create(HINSTANCE hInstance) {
 
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    const int init_w = 1040;
-    const int init_h = 660;
-    const int init_x = work.left + ((work.right - work.left) - init_w) / 2;
-    const int init_y = work.top + ((work.bottom - work.top) - init_h) / 2;
+    const int init_w = std::max(760, cfg_.control_window.width);
+    const int init_h = std::max(520, cfg_.control_window.height);
+    int init_x = static_cast<int>(work.left) + (static_cast<int>(work.right - work.left) - init_w) / 2;
+    int init_y = static_cast<int>(work.top) + (static_cast<int>(work.bottom - work.top) - init_h) / 2;
+    if (cfg_.control_window.x >= 0 && cfg_.control_window.y >= 0) {
+        RECT desired{
+            cfg_.control_window.x,
+            cfg_.control_window.y,
+            cfg_.control_window.x + init_w,
+            cfg_.control_window.y + init_h,
+        };
+        HMONITOR mon = MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(mon, &mi)) {
+            const int min_x = static_cast<int>(mi.rcWork.left);
+            const int min_y = static_cast<int>(mi.rcWork.top);
+            const int max_x = std::max(min_x, static_cast<int>(mi.rcWork.right) - init_w);
+            const int max_y = std::max(min_y, static_cast<int>(mi.rcWork.bottom) - init_h);
+            init_x = std::clamp(cfg_.control_window.x, min_x, max_x);
+            init_y = std::clamp(cfg_.control_window.y, min_y, max_y);
+        } else {
+            init_x = cfg_.control_window.x;
+            init_y = cfg_.control_window.y;
+        }
+    }
 
     hwnd_ = CreateWindowExW(
         WS_EX_APPWINDOW,
@@ -372,7 +394,10 @@ bool EditorWindow::create(HINSTANCE hInstance) {
 
 void EditorWindow::show_and_focus() {
     if (!hwnd_) return;
-    if (IsIconic(hwnd_)) {
+    if (first_show_) {
+        first_show_ = false;
+        ShowWindow(hwnd_, cfg_.control_window.maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+    } else if (IsIconic(hwnd_)) {
         ShowWindow(hwnd_, SW_RESTORE);
     } else {
         ShowWindow(hwnd_, SW_SHOW);
@@ -382,6 +407,23 @@ void EditorWindow::show_and_focus() {
     recompute_layout();
     sync_edit_controls();
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void EditorWindow::capture_window_geometry() {
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(hwnd_, &wp)) return;
+    const RECT& nr = wp.rcNormalPosition;
+    const int nw = static_cast<int>(nr.right - nr.left);
+    const int nh = static_cast<int>(nr.bottom - nr.top);
+    if (nw >= 760 && nh >= 520) {
+        cfg_.control_window.x = static_cast<int>(nr.left);
+        cfg_.control_window.y = static_cast<int>(nr.top);
+        cfg_.control_window.width = nw;
+        cfg_.control_window.height = nh;
+    }
+    cfg_.control_window.maximized = (IsZoomed(hwnd_) != FALSE);
 }
 
 void EditorWindow::invalidate_ctrl_panel(int ctrl_id) {
@@ -439,6 +481,10 @@ void EditorWindow::release_backbuffer() {
 void EditorWindow::destroy() {
     flush_debounced_save();
     if (hwnd_) {
+        if (!first_show_) {
+            capture_window_geometry();
+            save_app_config_state(base_dir_, cfg_);
+        }
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
@@ -977,25 +1023,11 @@ bool EditorWindow::open_color_picker(ColorField field) {
         case ColorField::Text: initial = pk->text_color; break;
     }
 
-    static COLORREF custom_colors[16] = {
-        RGB(250, 250, 250), RGB(24, 24, 27), RGB(239, 68, 68), RGB(59, 130, 246),
-        RGB(16, 185, 129), RGB(245, 158, 11), RGB(168, 85, 247), RGB(236, 72, 153),
-        RGB(113, 113, 122), RGB(63, 63, 70), RGB(39, 39, 42), RGB(17, 17, 20),
-        RGB(255, 255, 255), RGB(200, 200, 210), RGB(120, 200, 255), RGB(255, 180, 120),
-    };
-    CHOOSECOLORW cc{};
-    cc.lStructSize = sizeof(cc);
-    cc.hwndOwner = hwnd_;
-    cc.lpCustColors = custom_colors;
-    cc.rgbResult = RGB(initial.r, initial.g, initial.b);
-    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
-    if (!ChooseColorW(&cc)) return false;
+    ColorPickerResult res = show_color_picker_dialog(hwnd_, initial, cfg_, base_dir_);
     if (!hwnd_) return false;
+    if (!res.accepted) return false;
 
     push_undo();
-    uint8_t r = GetRValue(cc.rgbResult);
-    uint8_t g = GetGValue(cc.rgbResult);
-    uint8_t b = GetBValue(cc.rgbResult);
     for (size_t idx : selected_indices_) {
         if (idx >= cfg_.keys.size()) continue;
         auto& k = cfg_.keys[idx];
@@ -1008,15 +1040,9 @@ bool EditorWindow::open_color_picker(ColorField field) {
             case ColorField::Text: dst = &k.text_color; break;
         }
         if (dst) {
-            dst->r = r;
-            dst->g = g;
-            dst->b = b;
-            if (dst->a == 0) {
-                dst->a = 255;
-            }
+            *dst = res.color;
             if (field == ColorField::Pressed) {
                 k.has_pressed_bg = true;
-                if (dst->a < 180) dst->a = 200;
             }
         }
     }
@@ -2013,7 +2039,19 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_SIZE:
             if (wParam == SIZE_MINIMIZED) return 0;
             recompute_layout();
+            if (!first_show_ && IsWindowVisible(hwnd_)) {
+                if (wParam == SIZE_MAXIMIZED ||
+                    (wParam == SIZE_RESTORED && cfg_.control_window.maximized)) {
+                    capture_window_geometry();
+                    save_app_config_state(base_dir_, cfg_);
+                }
+            }
             InvalidateRect(hwnd_, nullptr, FALSE);
+            return 0;
+
+        case WM_EXITSIZEMOVE:
+            capture_window_geometry();
+            save_app_config_state(base_dir_, cfg_);
             return 0;
 
         case WM_TIMER:
@@ -2029,6 +2067,10 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_ENDSESSION:
             if (wParam) {
                 flush_debounced_save();
+                if (!first_show_) {
+                    capture_window_geometry();
+                    save_app_config_state(base_dir_, cfg_);
+                }
                 force_close_ = true;
                 if (hwnd_) DestroyWindow(hwnd_);
             }
@@ -2563,6 +2605,10 @@ LRESULT EditorWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_CLOSE:
             flush_debounced_save();
+            if (!first_show_) {
+                capture_window_geometry();
+                save_app_config_state(base_dir_, cfg_);
+            }
             if (force_close_) {
                 DestroyWindow(hwnd_);
             } else {

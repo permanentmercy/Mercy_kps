@@ -480,6 +480,16 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
                 if (auto* v = dw->get("key_spacing")) cfg.display.key_spacing = v->integer(cfg.display.key_spacing);
                 if (auto* v = dw->get("click_through")) cfg.display.click_through = v->boolean(false);
                 cfg.display.background_color = parse_rgba(dw->get("background_color"), cfg.display.background_color);
+                if (auto* v = dw->get("picker_x")) cfg.control_window.picker_x = v->integer(-1);
+                if (auto* v = dw->get("picker_y")) cfg.control_window.picker_y = v->integer(-1);
+            }
+
+            if (auto* cw = root.get("control_window"); cw && cw->is_obj()) {
+                if (auto* v = cw->get("x")) cfg.control_window.x = v->integer(-1);
+                if (auto* v = cw->get("y")) cfg.control_window.y = v->integer(-1);
+                if (auto* v = cw->get("width")) cfg.control_window.width = v->integer(1040);
+                if (auto* v = cw->get("height")) cfg.control_window.height = v->integer(660);
+                if (auto* v = cw->get("maximized")) cfg.control_window.maximized = v->boolean(false);
             }
 
             if (auto* rain = root.get("rain"); rain && rain->is_obj()) {
@@ -500,6 +510,8 @@ AppConfig load_app_config(const std::filesystem::path& base_dir) {
         cfg.last_profile = "settings/default.json";
     }
     cfg.display.grid_size = std::max(0, cfg.display.grid_size);
+    cfg.control_window.width = std::max(760, cfg.control_window.width);
+    cfg.control_window.height = std::max(520, cfg.control_window.height);
     cfg.rain.speed_up = std::max(0.1f, safe_float(cfg.rain.speed_up, 6.0f));
     cfg.rain.grow_speed = std::max(0.0f, safe_float(cfg.rain.grow_speed, 6.0f));
     cfg.rain.fade_speed = std::max(0.0f, safe_float(cfg.rain.fade_speed, 0.018f));
@@ -624,6 +636,20 @@ bool save_app_config_state(const std::filesystem::path& base_dir, const AppConfi
     append_bool(out, cfg.display.click_through);
     out += ",\n    \"background_color\": ";
     append_rgba(out, cfg.display.background_color);
+    out += ",\n    \"picker_x\": ";
+    append_int(out, cfg.control_window.picker_x);
+    out += ",\n    \"picker_y\": ";
+    append_int(out, cfg.control_window.picker_y);
+    out += "\n  },\n  \"control_window\": {\n    \"x\": ";
+    append_int(out, cfg.control_window.x);
+    out += ",\n    \"y\": ";
+    append_int(out, cfg.control_window.y);
+    out += ",\n    \"width\": ";
+    append_int(out, cfg.control_window.width);
+    out += ",\n    \"height\": ";
+    append_int(out, cfg.control_window.height);
+    out += ",\n    \"maximized\": ";
+    append_bool(out, cfg.control_window.maximized);
     out += "\n  },\n  \"rain\": {\n    \"enabled\": ";
     append_bool(out, cfg.rain.enabled);
     out += ",\n    \"direction\": \"";

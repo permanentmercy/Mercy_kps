@@ -20,6 +20,7 @@ add_executable(MercyKPS WIN32
     ${MERCYKPS_CORE_SOURCES}
     src/overlay_window.cpp
     src/editor_window.cpp
+    src/color_picker_dialog.cpp
     src/dialogs.cpp
     src/tray_menu.cpp
     src/ui_primitives.cpp
