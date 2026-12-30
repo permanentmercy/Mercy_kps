@@ -2475,9 +2475,7 @@ void EditorWindow::paint_canvas(void* g_ptr) {
     }
 
     if (format_painter_active_) {
-        const std::wstring hint = I18n::is_zh()
-                                      ? L"格式刷已激活 · 点击或框选目标按键 · 右键或 Esc 退出"
-                                      : L"Format Painter Active · Click or marquee keys · Right-click or Esc to exit";
+        const std::wstring hint = I18n::w("format_painter_hint");
         RECT banner_rc{rc_canvas_.left + 16, rc_canvas_.bottom - 34, rc_canvas_.right - 16, rc_canvas_.bottom - 8};
         fill_round_rect(g, banner_rc, 8.0f, gdip(kBgFloating, 235));
         stroke_round_rect(g, banner_rc, 8.0f, gdip(kBorderFloating));

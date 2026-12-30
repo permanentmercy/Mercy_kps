@@ -179,6 +179,21 @@ const std::wstring& I18n::w(const char* key) {
         {"update_installing", {L"正在安装并重启...", L"Installing and restarting..."}},
         {"tray_check_update", {L"检查更新", L"Check for Updates"}},
         {"overlay_monitor", {L"浮窗显示屏幕", L"Overlay Monitor"}},
+        {"monitor_prefix", {L"屏幕 ", L"Monitor "}},
+        {"lang_zh_cn", {L"简体中文", L"简体中文"}},
+        {"format_painter_hint", {L"格式刷已激活 · 点击或框选目标按键 · 右键或 Esc 退出",
+                                 L"Format Painter Active · Click or marquee keys · Right-click or Esc to exit"}},
+        {"tray_open_editor", {L"打开编辑器", L"Open Editor"}},
+        {"tray_hide_overlay", {L"隐藏浮窗", L"Hide Overlay"}},
+        {"tray_show_overlay", {L"显示浮窗", L"Show Overlay"}},
+        {"tray_lock_overlay", {L"锁定浮窗穿透", L"Lock Overlay Click-Through"}},
+        {"tray_enable_rain", {L"启用键雨", L"Enable Rain Effect"}},
+        {"tray_rain_dir_down", {L"键雨方向：向下", L"Rain Direction: Down"}},
+        {"tray_rain_dir_up", {L"键雨方向：向上", L"Rain Direction: Up"}},
+        {"tray_reset_counters", {L"计数清零", L"Reset Counters"}},
+        {"tray_reload_config", {L"重新加载配置", L"Reload Config"}},
+        {"tray_open_config_dir", {L"打开配置目录", L"Open Config Folder"}},
+        {"tray_exit", {L"退出", L"Exit"}},
     };
     auto it = kDict.find(std::string_view(key));
     if (it != kDict.end()) {

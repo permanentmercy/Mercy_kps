@@ -29,30 +29,6 @@ namespace {
 using namespace mercy::theme;
 using namespace mercy::ui;
 
-void draw_primary_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
-                         std::wstring_view label, float radius, bool hovered, bool pressed,
-                         float font_size = 12.5f) {
-    const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
-    fill_round_rect(g, rc, radius, gdip(bg));
-    draw_text(g, font_cache, label, rc, font_size, true, gdip(kAccentFg), Gdiplus::StringAlignmentCenter);
-}
-
-void draw_secondary_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
-                           std::wstring_view label, float radius, bool hovered, bool pressed,
-                           bool disabled = false, float font_size = 12.5f) {
-    if (disabled) {
-        fill_round_rect(g, rc, radius, gdip(kBgElevated));
-        stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
-        draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextSubtle), Gdiplus::StringAlignmentCenter);
-        return;
-    }
-    const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
-    const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
-    fill_round_rect(g, rc, radius, gdip(bg));
-    stroke_round_rect(g, rc, radius, gdip(bd));
-    draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextPrimary), Gdiplus::StringAlignmentCenter);
-}
-
 void draw_danger_button(Gdiplus::Graphics& g, FontCache* font_cache, const RECT& rc,
                         std::wstring_view label, float radius, bool hovered, bool pressed,
                         bool disabled = false, float font_size = 12.5f) {
@@ -1170,13 +1146,12 @@ struct SettingsDialogState final : public FramelessDialogBase {
     void rebuild_monitor_labels() {
         monitor_labels.clear();
         monitor_labels.reserve(monitors.size());
-        const bool is_zh = I18n::is_zh();
         for (size_t i = 0; i < monitors.size(); ++i) {
             const auto& m = monitors[i];
             const int mw = static_cast<int>(m.rc_monitor.right - m.rc_monitor.left);
             const int mh = static_cast<int>(m.rc_monitor.bottom - m.rc_monitor.top);
             monitor_labels.push_back(
-                (is_zh ? L"屏幕 " : L"Monitor ") + std::to_wstring(i + 1) +
+                I18n::w("monitor_prefix") + std::to_wstring(i + 1) +
                 L" · " + std::to_wstring(mw) + L"×" + std::to_wstring(mh));
         }
     }
@@ -1535,7 +1510,7 @@ struct SettingsDialogState final : public FramelessDialogBase {
             stroke_round_rect(g, rc_card1, 10.0f, gdip(kBorderCard));
 
             draw_text(g, fc, I18n::w("language"), rc_lang_lbl, 13.0f, false, gdip(kTextSecondary));
-            draw_segmented_button(g, fc, rc_btn_zh, L"简体中文", is_zh, hover_id == 1, pressed_id == 1 && hover_id == 1, 12.0f);
+            draw_segmented_button(g, fc, rc_btn_zh, I18n::w("lang_zh_cn"), is_zh, hover_id == 1, pressed_id == 1 && hover_id == 1, 12.0f);
             draw_segmented_button(g, fc, rc_btn_en, L"English", !is_zh, hover_id == 2, pressed_id == 2 && hover_id == 2, 12.0f);
 
             g.DrawLine(&card_div, static_cast<int>(rc_card1.left) + 16, card1_div1_y,
