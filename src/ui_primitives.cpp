@@ -199,6 +199,71 @@ void draw_secondary_button(Gdiplus::Graphics& g,
               Gdiplus::StringAlignmentCenter);
 }
 
+void draw_danger_button(Gdiplus::Graphics& g,
+                        FontCache* font_cache,
+                        const RECT& rc,
+                        std::wstring_view label,
+                        float radius,
+                        bool hovered,
+                        bool pressed,
+                        bool disabled,
+                        float font_size) {
+    if (disabled) {
+        fill_round_rect(g, rc, radius, gdip(kBgElevated));
+        stroke_round_rect(g, rc, radius, gdip(kBorderSubtle));
+        draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextSubtle),
+                  Gdiplus::StringAlignmentCenter);
+        return;
+    }
+    const COLORREF bg = pressed ? kDangerBgPressed : (hovered ? kDangerBgHover : kDangerBg);
+    const COLORREF bd = (hovered || pressed) ? kDanger : kDangerBorder;
+    const COLORREF fg = pressed ? kDangerFg : (hovered ? kDangerFgHover : kDangerFg);
+    fill_round_rect(g, rc, radius, gdip(bg));
+    stroke_round_rect(g, rc, radius, gdip(bd));
+    draw_text(g, font_cache, label, rc, font_size, false, gdip(fg),
+              Gdiplus::StringAlignmentCenter);
+}
+
+void draw_segmented_button(Gdiplus::Graphics& g,
+                           FontCache* font_cache,
+                           const RECT& rc,
+                           std::wstring_view label,
+                           bool checked,
+                           bool hovered,
+                           bool pressed,
+                           float font_size) {
+    if (checked) {
+        const COLORREF bg = pressed ? kAccentPressed : (hovered ? kAccentHover : kAccent);
+        fill_round_rect(g, rc, 6.0f, gdip(bg));
+        draw_text(g, font_cache, label, rc, font_size, true, gdip(kAccentFg),
+                  Gdiplus::StringAlignmentCenter);
+    } else {
+        const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
+        const COLORREF bd = pressed ? kBorderStrong : (hovered ? kBorderHover : kBorderDefault);
+        fill_round_rect(g, rc, 6.0f, gdip(bg));
+        stroke_round_rect(g, rc, 6.0f, gdip(bd));
+        draw_text(g, font_cache, label, rc, font_size, false, gdip(kTextPrimary),
+                  Gdiplus::StringAlignmentCenter);
+    }
+}
+
+void draw_tile_button(Gdiplus::Graphics& g,
+                      FontCache* font_cache,
+                      const RECT& rc,
+                      std::wstring_view label,
+                      float radius,
+                      bool hovered,
+                      bool pressed,
+                      float font_size) {
+    const COLORREF bg = pressed ? kBgPressed : (hovered ? kBgHover : kBgControl);
+    const COLORREF bd = (hovered || pressed) ? kBorderFocus : kBorderDefault;
+    const COLORREF fg = (hovered || pressed) ? kTextPrimary : kTextSecondary;
+    fill_round_rect(g, rc, radius, gdip(bg));
+    stroke_round_rect(g, rc, radius, gdip(bd));
+    draw_text(g, font_cache, label, rc, font_size, false, gdip(fg),
+              Gdiplus::StringAlignmentCenter);
+}
+
 void draw_close_button(Gdiplus::Graphics& g, const RECT& rc, bool hovered, bool pressed) {
     if (pressed) {
         fill_round_rect(g, rc, 6.0f, gdip(kClosePressed));

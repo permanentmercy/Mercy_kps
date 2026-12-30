@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace mercy {
@@ -16,6 +17,15 @@ struct AddKeyResult {
     std::string key_code;
     std::string display_name;
 };
+
+bool show_confirm_dialog(HWND parent,
+                         const std::wstring& title,
+                         const std::wstring& msg,
+                         bool destructive = false);
+
+std::optional<std::wstring> show_text_input_dialog(HWND parent,
+                                                   const std::wstring& title,
+                                                   const std::wstring& initial = {});
 
 AddKeyResult show_add_key_dialog(HWND parent);
 

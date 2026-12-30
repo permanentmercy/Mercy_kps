@@ -24,6 +24,9 @@ add_executable(MercyKPS WIN32
     src/editor_window.cpp
     src/color_picker_dialog.cpp
     src/dialogs.cpp
+    src/add_key_dialog.cpp
+    src/settings_dialog.cpp
+    src/profile_dialog.cpp
     src/toast.cpp
     src/update_dialog.cpp
     src/tray_menu.cpp

@@ -86,6 +86,31 @@ void draw_secondary_button(Gdiplus::Graphics& g,
                            bool pressed,
                            bool disabled = false,
                            float font_size = 12.5f);
+void draw_danger_button(Gdiplus::Graphics& g,
+                        FontCache* font_cache,
+                        const RECT& rc,
+                        std::wstring_view label,
+                        float radius,
+                        bool hovered,
+                        bool pressed,
+                        bool disabled = false,
+                        float font_size = 12.5f);
+void draw_segmented_button(Gdiplus::Graphics& g,
+                           FontCache* font_cache,
+                           const RECT& rc,
+                           std::wstring_view label,
+                           bool checked,
+                           bool hovered,
+                           bool pressed,
+                           float font_size = 12.0f);
+void draw_tile_button(Gdiplus::Graphics& g,
+                      FontCache* font_cache,
+                      const RECT& rc,
+                      std::wstring_view label,
+                      float radius,
+                      bool hovered,
+                      bool pressed,
+                      float font_size = 12.0f);
 POINT center_on_parent(HWND parent, int w, int h);
 
 template <typename T>
